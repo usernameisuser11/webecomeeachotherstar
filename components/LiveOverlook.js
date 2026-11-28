@@ -308,41 +308,54 @@ function makeFarBank(small){
  const mesh=new T.Mesh(g,material);mesh.layers.enable(1);return mesh;
 }
 // The water is a curving ribbon, not a rectangular plane extending to the horizon.
+// Find the actual terrain/water intersection for each cross-section.
+// Keep a small overlap below dry ground so triangulation cannot expose seams.
+function riverShore(x,far){
+ const base=far?farBank(x):nearBank(x),height=far?distantBank:ground;
+ let lo=base-8,hi=base+12;
+ for(let i=0;i<15;i++){
+  const z=(lo+hi)*.5;
+  if((height(x,z)>WATER_LEVEL)===far)lo=z;else hi=z;
+ }
+ return (lo+hi)*.5;
+}
 function riverGeometry(small){
- const nx=small?140:190,nz=small?23:34,p=[],uv=[],shore=[],idx=[];
- for(let j=0;j<=nz;j++){
-  const t=j/nz;
-  for(let i=0;i<=nx;i++){
-   const u=i/nx,x=(u-.5)*194,near=nearBank(x)+6,far=farBank(x)-5;
-   const z=far+(near-far)*t;
+ const nx=small?160:224,nz=small?34:48,p=[],uv=[],shore=[],edge=[],idx=[];
+ for(let i=0;i<=nx;i++){
+  const u=i/nx,x=(u-.5)*194;
+  const near=riverShore(x,false),far=riverShore(x,true);
+  for(let j=0;j<=nz;j++){
+   const t=j/nz,z=far-.32+(near-far+.64)*t;
    const depth=Math.max(0,WATER_LEVEL-Math.max(ground(x,z),distantBank(x,z)));
    p.push(x,z,0);uv.push(u,t);shore.push(clamp(depth/1.0,0,1));
-   if(i<nx&&j<nz){const k=j*(nx+1)+i;idx.push(k,k+1,k+nx+1,k+1,k+nx+2,k+nx+1);}
+   edge.push(Math.max(0,Math.min(z-far,near-z)));
+   if(i<nx&&j<nz){const k=i*(nz+1)+j;idx.push(k,k+1,k+nz+1,k+1,k+nz+2,k+nz+1);}
   }
  }
- const g=new T.BufferGeometry();g.setAttribute("position",new T.Float32BufferAttribute(p,3));g.setAttribute("uv",new T.Float32BufferAttribute(uv,2));g.setAttribute("waterDepth",new T.Float32BufferAttribute(shore,1));g.setIndex(idx);g.computeVertexNormals();
+ const g=new T.BufferGeometry();g.setAttribute("position",new T.Float32BufferAttribute(p,3));g.setAttribute("uv",new T.Float32BufferAttribute(uv,2));g.setAttribute("waterDepth",new T.Float32BufferAttribute(shore,1));g.setAttribute("bankDistance",new T.Float32BufferAttribute(edge,1));g.setIndex(idx);g.computeVertexNormals();
  return g;
 }
 function makeLake(small){
  const level=WATER_LEVEL;
  const target=new T.WebGLRenderTarget(small?360:720,small?360:480,{minFilter:T.LinearFilter,magFilter:T.LinearFilter,depthBuffer:true});
  const mirror=new T.PerspectiveCamera(),projection=new T.Matrix4(),direction=new T.Vector3(),focus=new T.Vector3();
+ const plane=new T.Plane(),clip4=new T.Vector4(),corner=new T.Vector4(),normal=new T.Vector3(0,1,0),planePoint=new T.Vector3(0,level,0);
  mirror.layers.set(1);
  const uniforms={time:{value:0},reflection:{value:target.texture},reflectionMatrix:{value:projection},reflectionReady:{value:0},riverFog:{value:fogColor}};
  const mat=new T.ShaderMaterial({side:T.DoubleSide,toneMapped:false,uniforms,vertexShader:`
-  attribute float waterDepth;varying float depthFade;varying vec3 world;varying vec4 reflected;uniform mat4 reflectionMatrix;uniform float time;
+  attribute float waterDepth,bankDistance;varying float depthFade,shoreDistance;varying vec3 world;varying vec4 reflected;uniform mat4 reflectionMatrix;uniform float time;
   void main(){
-   vec3 p=position;depthFade=waterDepth;
+   vec3 p=position;depthFade=waterDepth;shoreDistance=bankDistance;
    p.z+=(.005*sin(p.x*.60+p.y*.26+time*.38)+.004*sin(p.y*1.15-p.x*.29-time*.30))*smoothstep(0.,.7,waterDepth);
    vec4 w=modelMatrix*vec4(p,1.);world=w.xyz;reflected=reflectionMatrix*w;
    gl_Position=projectionMatrix*viewMatrix*w;
   }`,fragmentShader:`
   precision highp float;
-  varying float depthFade;varying vec3 world;varying vec4 reflected;
+  varying float depthFade,shoreDistance;varying vec3 world;varying vec4 reflected;
   uniform sampler2D reflection;uniform float time,reflectionReady;uniform vec3 riverFog;
   void main(){
    vec2 p=world.xz;
-   float flow=p.x-time*.35;
+   float flow=p.x-time*.23;
    float drift=sin(flow*.15+p.y*.09);
    float q1=flow*.28+p.y*1.1+1.45*drift;
    float q2=flow*.72-p.y*2.5+sin(flow*.19)*1.2;
@@ -352,9 +365,9 @@ function makeLake(small){
    float deep=smoothstep(.035,.95,depthFade);
    vec3 v=normalize(cameraPosition-world);
    vec3 surfaceNormal=normalize(vec3(-slope.x*.013,1.,-slope.y*.008));
-   float fresnel=.06+.86*pow(1.-clamp(dot(v,surfaceNormal),0.,1.),4.2);
+   float fresnel=.025+.975*pow(1.-clamp(dot(v,surfaceNormal),0.,1.),5.);
    vec2 uv=reflected.xy/max(.0001,reflected.w)*.5+.5;
-   uv+=vec2(slope.x*.0016,slope.y*.0048)*deep;
+   uv+=vec2(slope.x*.0022,slope.y*.0075)*deep;
    float inside=step(.001,uv.x)*step(uv.x,.999)*step(.001,uv.y)*step(uv.y,.999)*step(.0001,reflected.w);
    vec2 sampleUV=clamp(uv,vec2(.005),vec2(.995));
    vec3 refl=texture2D(reflection,sampleUV).rgb*.62;
@@ -363,11 +376,11 @@ function makeLake(small){
    // At this grazing camera angle, the old blue haze overpowered every
    // detail. Keep the reflected luminance but restrain blue chroma.
    float reflLum=dot(refl,vec3(.2126,.7152,.0722));
-   vec3 reflectionColor=mix(vec3(reflLum),refl,.38)*vec3(.73,.89,.88);
-   reflectionColor=min(reflectionColor,vec3(.16,.21,.22));
-   vec3 shallow=vec3(.028,.041,.028),deepColor=vec3(.010,.025,.028);
+   vec3 reflectionColor=mix(vec3(reflLum),refl,.58)*vec3(.88,.95,.88);
+   reflectionColor=min(reflectionColor,vec3(.19,.23,.23));
+   vec3 shallow=vec3(.030,.043,.029),deepColor=vec3(.009,.020,.021);
    vec3 base=mix(shallow,deepColor,deep);
-   float reflectionMix=fresnel*reflectionReady*inside*mix(.26,.66,deep);
+   float reflectionMix=fresnel*reflectionReady*inside*mix(.42,.88,deep);
    vec3 color=mix(base,reflectionColor,reflectionMix);
    // Layer elongated, softly filtered ripples along the river rather than
    // isolated glitter or a uniform saturated strip.
@@ -383,10 +396,10 @@ function makeLake(small){
    color+=vec3(.025,.038,.038)*smoothstep(.66,.97,ridges)*filter1*broken*(.40+.60*fresnel);
    color+=vec3(.012,.023,.024)*smoothstep(.78,.98,detail)*filter2*broken*deep;
    // A narrow damp olive/grey shore grading into dark water, not bright blue.
-   float edge=1.-smoothstep(.025,.34,depthFade);
+   float edge=1.-smoothstep(.12,1.12,shoreDistance);
    float edgeBreak=.65+.35*sin(p.x*1.23+sin(p.x*.36+p.y)*1.8);
-   color=mix(color,vec3(.039,.049,.033),edge*.48);
-   color+=vec3(.008,.012,.010)*exp(-pow((depthFade-.11)*12.,2.))*edgeBreak;
+   color=mix(color,vec3(.031,.045,.029),edge*.66);
+   color+=vec3(.009,.015,.011)*exp(-pow((shoreDistance-.25)*4.,2.))*edgeBreak;
    float dist=length(cameraPosition-world),haze=1.-exp(-dist*dist*.000045);
    color=mix(color,vec3(.030,.044,.048),haze*.17);
    gl_FragColor=vec4(color,1.);
@@ -408,9 +421,22 @@ function makeLake(small){
   mirror.fov=camera.fov;mirror.aspect=camera.aspect;mirror.near=camera.near;mirror.far=camera.far;
   mirror.updateProjectionMatrix();mirror.updateMatrixWorld(true);
   projection.multiplyMatrices(mirror.projectionMatrix,mirror.matrixWorldInverse);
+  // Oblique near-plane clipping, following the planar reflection technique
+  // documented by Three.js Reflector. Keep the texture projection unmodified
+  // and clip the actual reflected render at the horizontal water surface.
+  plane.setFromNormalAndCoplanarPoint(normal,planePoint).applyMatrix4(mirror.matrixWorldInverse);
+  clip4.set(plane.normal.x,plane.normal.y,plane.normal.z,plane.constant);
+  const e=mirror.projectionMatrix.elements;
+  corner.set((Math.sign(clip4.x)+e[8])/e[0],(Math.sign(clip4.y)+e[9])/e[5],-1,(1+e[10])/e[14]);
+  const denom=clip4.dot(corner);
+  if(Math.abs(denom)>1e-5){
+   clip4.multiplyScalar(2/denom);
+   e[2]=clip4.x;e[6]=clip4.y;e[10]=clip4.z+1-.0008;e[14]=clip4.w;
+   mirror.projectionMatrixInverse.copy(mirror.projectionMatrix).invert();
+  }
   const previous=renderer.getRenderTarget(),clip=renderer.clippingPlanes;
   try{
-   renderer.clippingPlanes=[new T.Plane(new T.Vector3(0,1,0),-level+.015)];
+   renderer.clippingPlanes=[];
    renderer.setRenderTarget(target);renderer.clear();renderer.render(scene,mirror);
    uniforms.reflectionReady.value=1;
   }catch(e){uniforms.reflectionReady.value=0;console.warn("Water reflection unavailable",e);}
