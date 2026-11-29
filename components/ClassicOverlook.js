@@ -41,7 +41,7 @@ function ground(x,z){
  for(const [rx,rz] of roots)keep*=smoothstepLocal(.55,2.3,Math.hypot(x-rx,z-rz));
  const base=-2.35+shore*(2.35+broad+detail)+bankDetail+inland*band*(1-.9*seating)*(waves+mound)-cut*keep;
  const nearWater=1-smoothstepLocal(3.5,10.5,z-nearBank(x));
- return base-.48*nearWater*shore*keep;
+ return base-.62*nearWater*shore*keep;
 }
 function originalDistantBank(x,z){
  const d=farBank(x)-z,t=clamp((d+3.0)/11.2,0,1),r=t*t*(3-2*t);
@@ -192,9 +192,14 @@ function mountainHeight(seed,center,amp,spread){
   const slope=dz>0?spread*1.30:spread*.88;
   const flank=Math.exp(-Math.pow(Math.abs(dz)/slope,1.48));
   const broad=(fbm(x*.034,z*.037,seed)-.5)*amp*.15;
-  const drainage=1-Math.abs(2*fbm(x*.073+dz*.027,z*.085,seed+71)-1);
+  // Branching drainage folds run down the actual mountain slopes.
+  // Fade at the crest so the approved ridge profile is preserved.
+  const slopeT=clamp(Math.abs(dz)/spread,0,1.8);
+  const fan=x/(1+.16*slopeT)+dz*.11;
+  const drainage=1-Math.abs(2*fbm(fan*.083,z*.039,seed+71)-1);
+  const crestFade=smoothstepLocal(.08,.48,slopeT);
   const rock=(fbm(x*.15,z*.19,seed+53)-.5)*amp*.033;
-  const ravines=-(.024+.037*Math.min(1,Math.abs(dz)/spread))*amp*drainage;
+  const ravines=-(.024+.075*crestFade)*amp*Math.pow(drainage,3);
   return -9+flank*(crest+broad+rock+ravines);
  };
 }
@@ -226,11 +231,17 @@ function distantBank(x,z){
  let ridge=-10;
  for(const r of classicRidges)ridge=softMax(ridge,r.height(x,z),1.4);
  const combined=softMax(bank,ridge,1.8);
- return bank+(combined-bank)*smoothstepLocal(7,17,d);
+ // A low, broken belt of wooded foothills merges into the mountain foot.
+ // Its amplitude fades before the high ridges and at the shoreline.
+ const envelope=smoothstepLocal(8,19,d)*(1-smoothstepLocal(38,60,d));
+ const hills=1.25*Math.pow(fbm(x*.055,z*.064,872),1.25)+.65*noise(x*.075,z*.091,813);
+ return bank+(combined-bank)*smoothstepLocal(7,17,d)+envelope*hills;
 }
 function classicGrassLight(x,z){
  const l=.5+.5*Math.sin(z*.28+x*.105+1.1*Math.sin(x*.14));
- return .75+.55*smoothstepLocal(.18,.86,l*.72+fbm(x*.12,z*.17,811)*.28);
+ const patch=fbm(x*.12,z*.17,811);
+ // Broad irregular moonlit clearings with a cool, shaded foreground.
+ return .62+.78*smoothstepLocal(.22,.84,l*.62+patch*.38);
 }
 function makeSky(){
  const geo=new T.SphereGeometry(340,48,32);
@@ -371,9 +382,12 @@ function makeFarBank(small){
    if(yy>h){h=yy;k=j;}
   }
   const rock=ridgeColors[k][0].clone().lerp(ridgeColors[k][1],clamp(.18+variation*.45+Math.max(0,y)*.018,0,.88));
-  const transition=smoothstepLocal(9,23,d)*smoothstepLocal(-5,1,h+2);
+  const transition=smoothstepLocal(15,32,d)*smoothstepLocal(-5,1,h+2);
+  const forestTone=smoothstepLocal(.34,.68,fbm(x*.09,z*.11,814))*smoothstepLocal(7,20,d)*(1-smoothstepLocal(42,70,d));
+  color.lerp(new T.Color("#284b42"),forestTone*.76);
   color.lerp(rock,transition);
-  color.lerp(new T.Color("#455c87"),smoothstepLocal(65,185,-z)*.24);
+  color.lerp(new T.Color("#455c87"),smoothstepLocal(65,185,-z)*.30);
+  color.multiplyScalar(.90+.18*noise(x*.72,z*.88,847));
   colors.push(color.r,color.g,color.b);
  }
  g.setAttribute("color",new T.Float32BufferAttribute(colors,3));g.computeVertexNormals();
@@ -381,7 +395,7 @@ function makeFarBank(small){
  const light=new T.Vector3(-.62,.73,.28).normalize();
  for(let i=0;i<n.count;i++){
   const dot=Math.max(0,n.getX(i)*light.x+n.getY(i)*light.y+n.getZ(i)*light.z);
-  const shade=.61+.67*dot;
+  const shade=.47+.88*dot;
   c.setXYZ(i,c.getX(i)*shade,c.getY(i)*shade,c.getZ(i)*shade);
  }
  const material=new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide,toneMapped:false,fog:false});
@@ -687,6 +701,41 @@ function makeDistantGroundCover(scene,small){
  mesh.computeBoundingSphere();mesh.layers.enable(1);scene.add(mesh);
 }
 
+// Small-scale 3D woodland canopy only in the distant foothills. The
+// foreground trees keep their original recursive branch and leaf geometry.
+function makeFoothillWoodland(scene,small){
+ const r=random(189447),sites=[],spacing=small?2.35:1.65,o=new T.Object3D();
+ for(let x0=-100;x0<100;x0+=spacing)for(let d0=15;d0<52;d0+=spacing){
+  const x=x0+r()*spacing,d=d0+r()*spacing,z=farBank(x)-d,y=distantBank(x,z);
+  const mask=fbm(x*.085,z*.108,814);
+  if(y<WATER_LEVEL+.5||y>11||mask<.39||r()>smoothstepLocal(.39,.64,mask)*.86)continue;
+  const dx=(distantBank(x+.5,z)-distantBank(x-.5,z)),dz=(distantBank(x,z+.5)-distantBank(x,z-.5));
+  if(Math.hypot(dx,dz)>.85)continue;
+  sites.push([x,y,z,.58+r()*.58,mask]);
+ }
+ if(!sites.length)return;
+ // Irregular crown volumes are actual geometry, not projected images.
+ const geo=new T.IcosahedronGeometry(1,1),p=geo.attributes.position;
+ for(let i=0;i<p.count;i++){
+  const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+  const k=.78+.31*noise(x*5+y*2,z*5-y,819);
+  p.setXYZ(i,x*k,y*k,z*k);
+ }
+ geo.computeVertexNormals();
+ const m=new T.MeshStandardMaterial({color:"#ffffff",roughness:1,flatShading:false});
+ const trees=new T.InstancedMesh(geo,m,sites.length*3);
+ const dark=new T.Color("#203e37"),light=new T.Color("#41644d");
+ let k=0;
+ for(const [x,y,z,size,mask] of sites)for(let j=0;j<3;j++){
+  const a=j*TAU/3+r()*.55;
+  o.position.set(x+Math.cos(a)*size*.35,y+size*(.52+r()*.23),z+Math.sin(a)*size*.35);
+  o.rotation.set((r()-.5)*.3,r()*TAU,(r()-.5)*.25);
+  o.scale.set(size*(.58+r()*.25),size*(.62+r()*.30),size*(.58+r()*.25));
+  o.updateMatrix();trees.setMatrixAt(k,o.matrix);
+  trees.setColorAt(k++,dark.clone().lerp(light,clamp(mask*.65+r()*.30,0,1)));
+ }
+ trees.instanceMatrix.needsUpdate=true;trees.instanceColor.needsUpdate=true;trees.computeBoundingSphere();trees.layers.enable(1);scene.add(trees);
+}
 function makeFarShoreStones(scene,small){
  const r=random(136172),o=new T.Object3D(),sites=[];
  const g=new T.IcosahedronGeometry(1,2),p=g.attributes.position;
@@ -1073,7 +1122,7 @@ export function createClassicOverlook(){
  const sky=makeSky(),stars=makeStars(rand);scene.add(sky,stars);sky.layers.enable(1);stars.layers.enable(1);
  // Mountain surfaces are merged into makeFarBank below.
  for(const object of scene.children)if(object.isMesh||object.isLight)object.layers.enable(1);
- scene.add(makeFarBank(small));makeDistantGroundCover(scene,small);makeFarShoreStones(scene,small);
+ scene.add(makeFarBank(small));makeDistantGroundCover(scene,small);makeFarShoreStones(scene,small);makeFoothillWoodland(scene,small);
  const lake=makeLake(small);scene.add(lake.mesh);
  scene.add(meshTerrain(140,100,small?180:220,21,ground,"#264b23","#608b40"));
  const wind=makeMeadow(scene,rand,small);makeRocks(scene,rand);makeRiverEdges(scene,small);makeFieldTransition(scene,small);
