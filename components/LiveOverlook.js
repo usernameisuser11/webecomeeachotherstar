@@ -11,12 +11,71 @@ function noise(x,z,s){let a=Math.floor(x),b=Math.floor(z),u=x-a,v=z-b;u=u*u*(3-2
 function fbm(x,z,s){let a=0,w=.52;for(let i=0;i<5;i++){a+=w*noise(x,z,s+i*37);x=x*1.91+3.2;z=z*2.03-1.7;w*=.48;}return a;}
 // Continuous grassy promontory, with an irregular bank descending into the lake.
 const WATER_LEVEL=-1.16;
+// Experimental scene: manually digitized contours from the approved
+// concept image. Only normalized coordinates are stored, not image pixels.
+// A single image cannot determine true depth: z positions are inferred.
+const REFERENCE_3D=typeof window!=="undefined"&&new URLSearchParams(window.location.search).get("reference3d")==="1";
+const REF_ASPECT=16/9,REF_TAN=Math.tan(49*Math.PI/360),REF_PITCH=Math.atan2(6.4,63);
+const refSin=Math.sin(REF_PITCH),refCos=Math.cos(REF_PITCH);
+function refAtZ(u,v,z){
+ const d=15-z,q=(.5-v)*2*REF_TAN;
+ const dy=d*(q*refCos+refSin)/(refCos-q*refSin);
+ return [(u-.5)*2*REF_ASPECT*REF_TAN*(d*refCos+dy*refSin),3+dy,z];
+}
+function refAtY(u,v,y){
+ const q=(.5-v)*2*REF_TAN,dy=y-3;
+ const d=dy*(refCos-q*refSin)/(q*refCos+refSin);
+ return refAtZ(u,v,15-d);
+}
+function traceValue(points,x){
+ let i=0;while(i<points.length-2&&x>points[i+1][0])i++;
+ const a=points[i],b=points[i+1],t=clamp((x-a[0])/(b[0]-a[0]),0,1);
+ const v=t*t*(3-2*t);return a[1]+(b[1]-a[1])*v;
+}
+// Traced skyline profiles, left to right (u,v), from the concept.
+// Separate depth layers are necessary because only silhouettes are visible.
+const REF_RIDGES=[
+ {z:-145,spread:31,points:[[0,.53],[.07,.49],[.14,.47],[.19,.49],[.25,.46],[.315,.414],[.36,.455],[.43,.508],[.49,.543],[.56,.486],[.637,.437],[.69,.477],[.75,.50],[.81,.45],[.87,.49],[1,.526]]},
+ {z:-102,spread:26,points:[[0,.553],[.075,.539],[.15,.555],[.21,.50],[.315,.435],[.39,.50],[.47,.552],[.53,.566],[.59,.523],[.66,.503],[.715,.547],[.808,.45],[.87,.50],[.94,.541],[1,.55]]},
+ {z:-66,spread:19,points:[[0,.57],[.08,.565],[.15,.596],[.22,.594],[.31,.613],[.4,.625],[.47,.594],[.54,.573],[.61,.599],[.69,.564],[.75,.54],[.83,.548],[.91,.57],[1,.563]]}
+].map(r=>({...r,profile:r.points.map(([u,v])=>refAtZ(u,v,r.z)).map(([x,y])=>[x,y])}));
+// Digitized visible shorelines. Infer the world-space coordinates by
+// intersecting the camera rays with the horizontal water plane.
+const REF_NEAR_UV=[[0,.742],[.11,.749],[.20,.753],[.28,.756],[.38,.766],[.48,.778],[.58,.787],[.68,.788],[.78,.784],[.9,.775],[1,.765]];
+const REF_FAR_UV=[[0,.707],[.13,.710],[.22,.716],[.32,.710],[.43,.716],[.55,.720],[.67,.724],[.78,.731],[.90,.736],[1,.739]];
+function refBankCurve(points){
+ return points.map(([u,v])=>refAtY(u,v,WATER_LEVEL)).map(([x,y,z])=>[x,z]).sort((a,b)=>a[0]-b[0]);
+}
+const referenceNear=refBankCurve(REF_NEAR_UV),referenceFar=refBankCurve(REF_FAR_UV);
+function refMountain(x,z){
+ let y=-8.5;
+ for(let i=0;i<REF_RIDGES.length;i++){
+  const ridge=REF_RIDGES[i],peak=traceValue(ridge.profile,x);
+  const shift=3.0*Math.sin(x*.045+i*1.7)+(noise(x*.036,0,71+i)-.5)*4.0;
+  const distance=(z-ridge.z-shift)/ridge.spread;
+  const shoulder=Math.exp(-Math.pow(Math.abs(distance),1.7));
+  const detail=(fbm(x*.075,z*.10,211+i*57)-.5)*2.0;
+  const channel=1-Math.abs(2*fbm(x*.115+z*.03,z*.135,115+i)-1);
+  y=Math.max(y,-8.5+shoulder*(peak+8.5+detail-channel*1.4));
+ }
+ return y;
+}
+function referenceValley(x,z,shoreHeight){
+ const d=farBank(x)-z;
+ const t=smoothstepLocal(6,19,d);
+ const mountain=refMountain(x,z);
+ const foot=Math.max(shoreHeight,mountain);
+ return shoreHeight+(foot-shoreHeight)*t;
+}
+
 // The two banks follow different curves. Their spacing varies gently across
 // the valley, with a wider bend to one side and a narrower distant channel.
 function nearBank(x){
+ if(REFERENCE_3D)return traceValue(referenceNear,x)-3.7;
  return -20.8+2.8*Math.cos(x*.094+.48)+1.15*Math.sin(x*.218)+(noise(x*.095,0,113)-.5)*2.4;
 }
 function farBank(x){
+ if(REFERENCE_3D)return traceValue(referenceFar,x)+3.4;
  return -43.0+4.1*Math.sin(x*.071-.55)+1.7*Math.sin(x*.16+1.2)+(noise(x*.065,0,192)-.5)*2.2
   -2.1*Math.exp(-Math.pow((x-5)/13,2))+.95*Math.sin(x*.27+.8);
 }
@@ -58,7 +117,8 @@ function distantBank(x,z){
  // into the original mountain slopes rather than cutting across their bases.
  const scallop=2.5*Math.sin(x*.095+.7)+1.25*Math.sin(x*.23);
  const fadeBack=smoothstepLocal(10.0+scallop,31.0+scallop,d);
- return base*(1-fadeBack)+(-7.7+.35*noise(x*.08,z*.08,934))*fadeBack;
+ const original=base*(1-fadeBack)+(-7.7+.35*noise(x*.08,z*.08,934))*fadeBack;
+ return REFERENCE_3D?referenceValley(x,z,original):original;
 }
 const fogColor=new T.Color("#354c71");
 // Shared, restrained meadow lighting. Green albedo is not overwritten by the
@@ -200,6 +260,7 @@ function mountainHeight(seed,center,amp,spread){
 const valleyRidgeNear=mountainHeight(87,-61,17,15);
 const valleyRidgeMid=mountainHeight(47,-99,30,23);
 function valleyRidgeSurface(x,z){
+ if(REFERENCE_3D)return refMountain(x,z);
  let height=-12;
  if(Math.abs(x)<=77.5&&z>=-91&&z<=-29)height=Math.max(height,valleyRidgeNear(x,z));
  if(Math.abs(x)<=100&&z>=-144&&z<=-54)height=Math.max(height,valleyRidgeMid(x,z));
@@ -325,14 +386,25 @@ function farBankTint(x,z,y){
  return c;
 }
 function makeFarBank(small){
- const nx=small?200:260,nz=small?96:132;
- const g=new T.PlaneGeometry(198,65,nx,nz);g.rotateX(-Math.PI/2);
+ const nx=REFERENCE_3D?(small?204:300):(small?200:260),nz=REFERENCE_3D?(small?150:220):(small?96:132);
+ const width=REFERENCE_3D?340:198,depth=REFERENCE_3D?205:65;
+ const g=new T.PlaneGeometry(width,depth,nx,nz);g.rotateX(-Math.PI/2);
  const p=g.attributes.position,colors=[];
  for(let i=0;i<p.count;i++){
-  const x=p.getX(i),v=(p.getZ(i)+32.5)/65;
-  const z=farBank(x)-60+v*65,y=distantBank(x,z);
+  const x=p.getX(i),v=(p.getZ(i)+depth*.5)/depth;
+  const z=farBank(x)-(depth-5)+v*depth,y=distantBank(x,z);
   p.setXYZ(i,x,y,z);
-  const c=farBankTint(x,z,y);colors.push(c.r,c.g,c.b);
+  const c=farBankTint(x,z,y);
+  if(REFERENCE_3D){
+   const d=farBank(x)-z,mix=smoothstepLocal(9,32,d),high=smoothstepLocal(2,23,y);
+   const haze=smoothstepLocal(55,190,-z);
+   const hill=new T.Color("#314c4d").lerp(new T.Color("#46618e"),high);
+   hill.lerp(new T.Color("#546c98"),haze*.68);
+   const light=clamp(1+(distantBank(x-.4,z)-distantBank(x+.4,z))*.19+(distantBank(x,z+.4)-distantBank(x,z-.4))*.14,.66,1.23);
+   hill.multiplyScalar(light*(.87+.20*fbm(x*.15,z*.17,659)));
+   c.lerp(hill,mix);
+  }
+  colors.push(c.r,c.g,c.b);
  }
  g.setAttribute("color",new T.Float32BufferAttribute(colors,3));g.computeVertexNormals();
  // Standard Three.js path, no custom GLSL, no image or texture.
@@ -611,7 +683,7 @@ function makeMeadow(scene,rand,small){
 // links the grassy foreground with the wooded foothills without filling the river.
 function makeDistantGroundCover(scene,small){
  const r=random(91872),o=new T.Object3D(),items=[];
- const mountain=mountainHeight(87,-61,17,15);
+ const mountain=REFERENCE_3D?(()=>-Infinity):mountainHeight(87,-61,17,15);
  const g=lawnPatch(811,2,7);
  const mat=new T.MeshBasicMaterial({color:"#ffffff",vertexColors:true,side:T.DoubleSide,toneMapped:false,fog:false});
  const spacing=small?.62:.43;
@@ -879,7 +951,7 @@ function makeWoodland(scene,rand,small,distant=false){
      const x=center+(r()-.5)*13,z=farBank(x)-5.0-r()*5.8;
      if(placed.some(q=>Math.hypot(q[0]-x,q[1]-z)<2.4))continue;
      if(distantBank(x,z)<-.38)continue;
-     const mountain=mountainHeight(87,-61,17,15)(x,z);
+     const mountain=REFERENCE_3D?-Infinity:mountainHeight(87,-61,17,15)(x,z);
      if(mountain>distantBank(x,z)+.4)continue;
      const h=1.45+Math.pow(r(),1.2)*1.30;
      placed.push([x,z]);makeTree(x,z,h,++seed);break;
@@ -928,7 +1000,7 @@ function makeMemoryTree(scene,rand,small){
  const bark=new T.Color("#64524b"),twigs=[],canopy=[];
  const root=new T.Vector3(0,0,0),baseTip=new T.Vector3(.12,2.65,-.10);
  const trunk=curveOf(root,new T.Vector3(-.17,1.35,.12),baseTip);
- addBranch(data,trunk,.255,.065,18,12,bark,1);
+ if(!REFERENCE_3D)addBranch(data,trunk,.255,.065,18,12,bark,1);
  // Flared roots blend into the ground instead of the trunk ending at a flat disk.
  for(let i=0;i<6;i++){
   const a=i*TAU/6+r()*.35,len=.47+r()*.34;
@@ -946,11 +1018,36 @@ function makeMemoryTree(scene,rand,small){
    grow(curve.getPointAt(.68+r()*.30),child,len*(.58+r()*.19),rad*.48,depth-1);
   }
  }
+ if(REFERENCE_3D){
+  // Hand-traced from the prominent left-center tree: pixel centerlines
+  // normalized to the 1648x928 concept. Branch depths are authored estimates.
+  const paths=[
+   {r:.20,end:.042,pts:[[.278,.755,0],[.273,.718,.08],[.275,.676,.05],[.285,.638,-.12],[.301,.593,-.22],[.320,.553,-.33]]},
+   {r:.092,end:.018,pts:[[.276,.685,0],[.254,.650,.13],[.237,.616,.35],[.209,.592,.52],[.185,.577,.65]]},
+   {r:.073,end:.013,pts:[[.250,.644,.12],[.249,.606,.32],[.265,.568,.46],[.277,.534,.55]]},
+   {r:.081,end:.016,pts:[[.284,.641,-.12],[.312,.629,-.29],[.342,.601,-.45],[.371,.566,-.67]]},
+   {r:.055,end:.009,pts:[[.299,.595,-.22],[.289,.552,-.08],[.278,.510,.18]]},
+   {r:.042,end:.006,pts:[[.318,.555,-.33],[.349,.542,-.48],[.373,.525,-.56]]},
+   {r:.036,end:.005,pts:[[.235,.613,.35],[.211,.625,.42],[.184,.616,.61]]},
+   {r:.035,end:.005,pts:[[.342,.601,-.45],[.356,.614,-.62],[.387,.600,-.71]]}
+  ];
+  function local(p){return new T.Vector3((p[0]-.278)*23,(.755-p[1])*18,p[2]);}
+  for(const path of paths){
+   const curve=new T.CatmullRomCurve3(path.pts.map(local));
+   addBranch(data,curve,path.r,path.end,14,9,bark,r()*TAU);
+   for(let j=0;j<4;j++){
+    const u=.48+j*.16,start=curve.getPointAt(u);
+    const angle=r()*TAU,dir=new T.Vector3(Math.cos(angle)*.85,.22+r()*.5,Math.sin(angle)*.72).normalize();
+    grow(start,dir,.36+r()*.32,path.end*.85,1);
+   }
+  }
+ }else{
  for(let i=0;i<6;i++){
   const t=.43+i*.102,a=trunk.getPointAt(t),angle=i*2.399963+.3;
   grow(a,new T.Vector3(Math.cos(angle)*.82,.56+r()*.31,Math.sin(angle)*.82).normalize(),1.0+r()*.6,.095*(1-t*.5),3);
  }
  grow(baseTip,new T.Vector3(.06,1,.02),.95,.055,2);
+ }
  group.add(branchMesh(data));
  const leafGeo=new T.BufferGeometry(),lp=[],li=[],lc=[];
  for(let i=0;i<=8;i++){
@@ -1023,9 +1120,11 @@ export function createLiveOverlook(){
  const moonlight=new T.DirectionalLight("#c6d9ff",2.35);moonlight.position.set(-28,19,-30);scene.add(moonlight);
  const rim=new T.DirectionalLight("#f0c5b4",.52);rim.position.set(35,8,-40);scene.add(rim);
  const sky=makeSky(),stars=makeStars(rand);scene.add(sky,stars);sky.layers.enable(1);stars.layers.enable(1);
- scene.add(meshTerrain(240,112,180,-142,mountainHeight(11,-143,42,29),"#263953","#8496be"));
- scene.add(meshTerrain(200,90,156,-99,mountainHeight(47,-99,30,23),"#21354e","#56758e"));
- scene.add(meshTerrain(155,62,132,-60,mountainHeight(87,-61,17,15),"#1b313e","#456771"));
+ if(!REFERENCE_3D){
+  scene.add(meshTerrain(240,112,180,-142,mountainHeight(11,-143,42,29),"#263953","#8496be"));
+  scene.add(meshTerrain(200,90,156,-99,mountainHeight(47,-99,30,23),"#21354e","#56758e"));
+  scene.add(meshTerrain(155,62,132,-60,mountainHeight(87,-61,17,15),"#1b313e","#456771"));
+ }
  for(const object of scene.children)if(object.isMesh||object.isLight)object.layers.enable(1);
  scene.add(makeFarBank(small));makeDistantGroundCover(scene,small);makeFarShoreStones(scene,small);
  const lake=makeLake(small);scene.add(lake.mesh);
