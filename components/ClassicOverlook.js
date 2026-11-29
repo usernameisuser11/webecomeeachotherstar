@@ -248,14 +248,15 @@ function distantBank(x,z){
  // Its amplitude fades before the high ridges and at the shoreline.
  const envelope=smoothstepLocal(8,19,d)*(1-smoothstepLocal(38,60,d));
  const hills=1.25*Math.pow(fbm(x*.055,z*.064,872),1.25)+.65*noise(x*.075,z*.091,813);
- const base=bank+(combined-bank)*smoothstepLocal(7,17,d)+envelope*hills;
+ const base=bank+(combined-bank)*smoothstepLocal(7,17,d)+envelope*(hills+.19*(fbm(x*.32,z*.34,923)-.5));
  const mask=leftRearMask(x,z)*smoothstepLocal(20,32,d);
  if(mask<.0001)return base;
  const peak=4.1*Math.exp(-Math.pow((x-51)/13,2)-Math.pow((z+91)/17,2));
  const shoulder=2.3*Math.exp(-Math.pow((x-64)/12,2)-Math.pow((z+103)/19,2));
  const fold=1-Math.abs(2*fbm(x*.105+z*.026,z*.045,981)-1);
- const ravine=.95*Math.pow(fold,3)*smoothstepLocal(-1,6,base);
- return base+mask*(peak+shoulder-ravine);
+ const ravine=1.3*Math.pow(fold,3)*smoothstepLocal(-1,6,base);
+ const stone=.42*(fbm(x*.24,z*.19,114)-.5)*smoothstepLocal(2,7,base);
+ return base+mask*(peak+shoulder-ravine+stone);
 }
 function classicGrassLight(x,z){
  const l=.5+.5*Math.sin(z*.28+x*.105+1.1*Math.sin(x*.14));
@@ -412,7 +413,9 @@ function makeFarBank(small){
   const leftForest=leftForestMask(x,z)*(1-smoothstepLocal(7,12,y));
   color.lerp(new T.Color("#29443e"),leftForest*.38*(.6+.4*variation));
   color.lerp(new T.Color("#455c87"),smoothstepLocal(65,185,-z)*.30);
-  color.multiplyScalar(.90+.18*noise(x*.72,z*.88,847));
+  const grassPatch=1-smoothstepLocal(13,31,d);
+ color.lerp(new T.Color("#50674c"),grassPatch*.19*smoothstepLocal(.35,.74,fbm(x*.21,z*.25,913)));
+ color.multiplyScalar(.84+.23*noise(x*.72,z*.88,847)+.10*fbm(x*.24,z*.29,901));
   colors.push(color.r,color.g,color.b);
  }
  g.setAttribute("color",new T.Float32BufferAttribute(colors,3));g.computeVertexNormals();
@@ -728,98 +731,85 @@ function makeDistantGroundCover(scene,small){
 
 // Small-scale 3D woodland canopy only in the distant foothills. The
 // foreground trees keep their original recursive branch and leaf geometry.
-function makeFoothillWoodland(scene,small){
- const r=random(189447),sites=[],spacing=small?2.35:1.65,o=new T.Object3D();
- for(let x0=-100;x0<100;x0+=spacing)for(let d0=15;d0<52;d0+=spacing){
-  const x=x0+r()*spacing,d=d0+r()*spacing,z=farBank(x)-d,y=distantBank(x,z);
-  const mask=fbm(x*.085,z*.108,814);
-  if(y<WATER_LEVEL+.5||y>11||mask<.39||r()>smoothstepLocal(.39,.64,mask)*.86)continue;
-  const dx=(distantBank(x+.5,z)-distantBank(x-.5,z)),dz=(distantBank(x,z+.5)-distantBank(x,z-.5));
-  if(Math.hypot(dx,dz)>.85)continue;
-  sites.push([x,y,z,.58+r()*.58,mask]);
- }
- if(!sites.length)return;
- // Irregular crown volumes are actual geometry, not projected images.
- const geo=new T.IcosahedronGeometry(1,1),p=geo.attributes.position;
- for(let i=0;i<p.count;i++){
-  const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
-  const k=.78+.31*noise(x*5+y*2,z*5-y,819);
-  p.setXYZ(i,x*k,y*k,z*k);
- }
- geo.computeVertexNormals();
- const m=new T.MeshStandardMaterial({color:"#ffffff",roughness:1,flatShading:false});
- const targeted=site=>leftForestMask(site[0],site[2])>.15;
- const originalCount=sites.filter(site=>!targeted(site)).length;
- const trees=new T.InstancedMesh(geo,m,originalCount*3);
- const dark=new T.Color("#203e37"),light=new T.Color("#41644d");
- let k=0;
- for(const site of sites)for(let j=0;j<3;j++){
-  const [x,y,z,size,mask]=site;
-  const a=j*TAU/3+r()*.55;
-  o.position.set(x+Math.cos(a)*size*.35,y+size*(.52+r()*.23),z+Math.sin(a)*size*.35);
-  o.rotation.set((r()-.5)*.3,r()*TAU,(r()-.5)*.25);
-  o.scale.set(size*(.58+r()*.25),size*(.62+r()*.30),size*(.58+r()*.25));
-  o.updateMatrix();
-  const tint=dark.clone().lerp(light,clamp(mask*.65+r()*.30,0,1));
-  if(!targeted(site)){trees.setMatrixAt(k,o.matrix);trees.setColorAt(k++,tint);}
- }
- if(originalCount){trees.instanceMatrix.needsUpdate=true;trees.instanceColor.needsUpdate=true;trees.computeBoundingSphere();trees.layers.enable(1);scene.add(trees);}
- else{geo.dispose();m.dispose();}
- makeLeftFoothillGroves(scene,small);
+// Sample the actual triangulated far-bank mesh, rather than its continuous
+// height function: small distant trees must not float above coarse triangles.
+function farMeshHeight(x,z,small){
+ const nx=small?220:340,nz=small?160:224,dx=260/nx,dz=196/nz;
+ const gx=clamp((x+130)/dx,0,nx-1e-5),i=Math.floor(gx),u=gx-i;
+ const x0=-130+i*dx,x1=x0+dx,b0=farBank(x0)-191,b1=farBank(x1)-191;
+ const gz=clamp((z-(b0+(b1-b0)*u))/dz,0,nz-1e-5),j=Math.floor(gz),v=gz-j;
+ const h00=distantBank(x0,b0+j*dz),h10=distantBank(x1,b1+j*dz);
+ const h01=distantBank(x0,b0+(j+1)*dz),h11=distantBank(x1,b1+(j+1)*dz);
+ return u+v<=1?h00+(h10-h00)*u+(h01-h00)*v:h11+(h01-h11)*(1-u)+(h10-h11)*(1-v);
 }
-function makeLeftFoothillGroves(scene,small){
- const r=random(458013),o=new T.Object3D(),sites=[];
- // Separated irregular groves on three depth bands, rooted in the actual terrain.
- const groves=[[32,-61,7,5,.9],[40,-68,8,6,.75],[46,-78,9,7,.86],
-  [53,-88,8,7,.70],[58,-72,6,6,.62],[39,-82,6,7,.6]];
- const step=small?1.65:1.35;
- for(let gx=24;gx<76;gx+=step)for(let gz=-96;gz<-54;gz+=step){
-  const x=gx+r()*step,z=gz+r()*step,mask=leftForestMask(x,z);
-  if(mask<.15)continue;
-  let density=0;
-  for(const [cx,cz,rx,rz,p] of groves)density=Math.max(density,p*Math.exp(-2*((x-cx)**2/rx**2+(z-cz)**2/rz**2)));
-  if(r()>mask*density*(.65+.35*noise(x*.55,z*.61,982)))continue;
-  const y=distantBank(x,z),d=farBank(x)-z;
-  if(d<15||d>52||y<WATER_LEVEL+.55||y>10.4)continue;
+function makeFoothillWoodland(scene,small){
+ const r=random(419628),o=new T.Object3D(),sites=[];
+ // Woodland belts are limited to the foot of the mountains. Keep open
+ // meadow strips and bare rock higher up; no isolated palm-like silhouettes.
+ const groves=[[-71,18,12,5],[-48,23,13,6],[-23,18,11,5],[3,22,12,7],
+  [27,18,9,6],[39,22,11,7],[53,18,9,5],[68,24,12,6],[91,18,10,5]];
+ const step=small?1.55:1.25;
+ for(let gx=-112;gx<112;gx+=step)for(let gd=12;gd<34;gd+=step){
+  const x=gx+r()*step,d=gd+r()*step,z=farBank(x)-d,y=distantBank(x,z);
+  if(y<WATER_LEVEL+.55||y>3.8)continue;
   const dx=distantBank(x+.5,z)-distantBank(x-.5,z),dz=distantBank(x,z+.5)-distantBank(x,z-.5);
-  if(Math.hypot(dx,dz)>.95)continue;
-  if(sites.some(q=>Math.hypot(q.x-x,q.z-z)<1.0))continue;
-  sites.push({x,y,z,h:.75+Math.pow(r(),1.4)*1.15,tone:r(),phase:r()*TAU});
+  if(Math.hypot(dx,dz)>.52)continue;
+  let density=0;
+  for(const [cx,cd,rx,rd] of groves)density=Math.max(density,Math.exp(-1.6*((x-cx)**2/rx**2+(d-cd)**2/rd**2)));
+  const patches=fbm(x*.24,z*.24,814);
+  if(density<.18||r()>density*(.57+.43*patches))continue;
+  const meshY=farMeshHeight(x,z,small);
+  if(meshY<WATER_LEVEL+.32||Math.abs(meshY-y)>.4)continue;
+  sites.push({x,y:meshY-.035,z,h:.74+Math.pow(r(),1.35)*.87,tone:r(),phase:r()*TAU});
  }
  if(!sites.length)return;
- // Low-cost full geometry: tapered stems, separate irregular boughs,
- // and folded individual leaf meshes. No spherical green mass or image.
- const stems=new T.InstancedMesh(new T.CylinderGeometry(.035,.075,1,5),new T.MeshStandardMaterial({color:"#534d40",roughness:1}),sites.length);
- const coreGeo=new T.IcosahedronGeometry(1,0);
- const coreMat=new T.MeshStandardMaterial({color:"#ffffff",roughness:1,flatShading:false});
- const cores=new T.InstancedMesh(coreGeo,coreMat,sites.length*3);
- const leafGeo=new T.BufferGeometry();
- leafGeo.setAttribute("position",new T.Float32BufferAttribute([0,-.5,0,-.42,0,0,0,0,.13,.42,0,0,0,.5,0],3));
- leafGeo.setIndex([0,1,2,0,2,3,1,4,2,2,4,3]);leafGeo.computeVertexNormals();
- const leafMat=new T.MeshStandardMaterial({color:"#ffffff",side:T.DoubleSide,roughness:1});
- const per=small?32:48,leaves=new T.InstancedMesh(leafGeo,leafMat,sites.length*per);
- const dark=new T.Color("#203b34"),mid=new T.Color("#3b5945"),light=new T.Color("#748b63"),haze=new T.Color("#4b666d");
- let li=0,ci=0;
- sites.forEach(({x,y,z,h,tone,phase},i)=>{
-  o.position.set(x,y+h*.42,z);o.rotation.set(0,phase,0);o.scale.set(h,h*.84,h);o.updateMatrix();stems.setMatrixAt(i,o.matrix);
-  const distant=smoothstepLocal(62,105,-z),base=dark.clone().lerp(mid,.34+.48*tone).lerp(haze,distant*.32);
-  const boughs=[];
-  for(let k=0;k<3;k++){
-   const a=phase+k*2.399963,spread=h*(.12+.10*r()),height=h*(.67+.19*r()+.06*k);
-   const bx=x+Math.cos(a)*spread,bz=z+Math.sin(a)*spread,by=y+height,rad=h*(.15+.08*r());
-   boughs.push([bx,by,bz,rad]);
-   o.position.set(bx,by,bz);o.rotation.set(r()*.8,a,r()*.7);o.scale.set(rad,rad*(.86+.42*r()),rad*.85);o.updateMatrix();
-   cores.setMatrixAt(ci,o.matrix);cores.setColorAt(ci++,base.clone().multiplyScalar(.76+.24*r()));
+ // A single instanced branch geometry and a folded oval leaf geometry.
+ // Dense wide deciduous crowns, with foliage from lower limbs to top.
+ // No solid polygonal canopy balls or billboard trees.
+ const bark=new T.MeshStandardMaterial({color:"#504b43",roughness:1});
+ const stemGeo=new T.CylinderGeometry(.55,1,1,5);
+ const stems=new T.InstancedMesh(stemGeo,bark,sites.length*5);
+ const leafGeo=new T.BufferGeometry(),p=[],idx=[];
+ for(let i=0;i<=3;i++){
+  const t=i/3,w=.47*Math.sin(Math.PI*t),f=.12*Math.sin(Math.PI*t);
+  p.push(-w,t-.5,0,0,t-.5,f,w,t-.5,0);
+  if(i<3){const k=i*3;idx.push(k,k+1,k+3,k+1,k+4,k+3,k+1,k+2,k+4,k+2,k+5,k+4);}
+ }
+ leafGeo.setAttribute("position",new T.Float32BufferAttribute(p,3));leafGeo.setIndex(idx);leafGeo.computeVertexNormals();
+ const leafMat=new T.MeshBasicMaterial({color:"#ffffff",side:T.DoubleSide,toneMapped:false,fog:true});
+ const per=small?96:140,leaves=new T.InstancedMesh(leafGeo,leafMat,sites.length*per);
+ const dark=new T.Color("#304939"),mid=new T.Color("#506749"),light=new T.Color("#849b70"),haze=new T.Color("#50657a");
+ const up=new T.Vector3(0,1,0),dir=new T.Vector3(),start=new T.Vector3(),end=new T.Vector3();
+ let li=0,bi=0;
+ function branch(ax,ay,az,bx,by,bz,radius){
+  start.set(ax,ay,az);end.set(bx,by,bz);dir.subVectors(end,start);
+  const length=dir.length();o.position.copy(start).addScaledVector(dir,.5);
+  o.quaternion.setFromUnitVectors(up,dir.normalize());o.scale.set(radius,length,radius);o.updateMatrix();stems.setMatrixAt(bi++,o.matrix);
+ }
+ for(const {x,y,z,h,tone,phase} of sites){
+  const leanX=Math.cos(phase)*h*.07,leanZ=Math.sin(phase)*h*.07;
+  branch(x,y,z,x+leanX,y+h*.83,z+leanZ,h*.045);
+  const clumps=[];
+  for(let k=0;k<4;k++){
+   const a=phase+k*2.399963,spread=h*(.20+.12*r()),by=y+h*(.49+.20*r()+.045*k);
+   const bx=x+Math.cos(a)*spread,bz=z+Math.sin(a)*spread;
+   branch(x+leanX*.4,y+h*.30,z+leanZ*.4,bx,by,bz,h*.022);
+   clumps.push([bx,by,bz,h*(.21+.07*r()),h*(.19+.06*r())]);
   }
+  clumps.push([x+leanX,y+h*.82,z+leanZ,h*.24,h*.22]);
+  const distance=smoothstepLocal(50,105,-z);
+  const base=dark.clone().lerp(mid,.30+.48*tone).lerp(haze,distance*.24);
   for(let j=0;j<per;j++){
-   const [bx,by,bz,rad]=boughs[j%3],az=r()*TAU,v=r()*2-1,rr=Math.cbrt(r())*rad*1.7,rrh=Math.sqrt(1-v*v)*rr;
-   o.position.set(bx+Math.cos(az)*rrh,by+v*rr,bz+Math.sin(az)*rrh);
-   o.rotation.set(r()*Math.PI,r()*TAU,r()*Math.PI);
-   const size=h*(.10+.09*r());o.scale.set(size,size,size);o.updateMatrix();leaves.setMatrixAt(li,o.matrix);
-   leaves.setColorAt(li++,base.clone().lerp(light,.07+.35*r()*(.65+.35*v)));
+   const [bx,by,bz,rx,ry]=clumps[j%5],az=j*2.399963+phase+r()*.4,v=2*r()-1,rad=Math.cbrt(r()),rr=Math.sqrt(1-v*v)*rad;
+   o.position.set(bx+Math.cos(az)*rr*rx,by+v*rad*ry,bz+Math.sin(az)*rr*rx*.9);
+   o.rotation.set((r()-.5)*2.5,r()*TAU,(r()-.5)*2.4);
+   const size=h*(.15+.08*r());o.scale.set(size*.92,size,size);o.updateMatrix();
+   leaves.setMatrixAt(li,o.matrix);
+   const tint=base.clone().lerp(light,.09+.30*r()+.12*Math.max(0,v)).multiplyScalar(.80+.18*r());
+   leaves.setColorAt(li++,tint);
   }
- });
- for(const mesh of [stems,cores,leaves]){mesh.instanceMatrix.needsUpdate=true;if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;mesh.computeBoundingSphere();mesh.layers.enable(1);scene.add(mesh);}
+ }
+ for(const mesh of [stems,leaves]){mesh.instanceMatrix.needsUpdate=true;if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;mesh.computeBoundingSphere();mesh.layers.enable(1);scene.add(mesh);}
 }
 function makeFarShoreStones(scene,small){
  const r=random(136172),o=new T.Object3D(),sites=[];
