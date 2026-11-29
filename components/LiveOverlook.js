@@ -32,7 +32,14 @@ function ground(x,z){
  const seating=Math.exp(-Math.pow((z+3)/3.4,2))*Math.exp(-Math.pow(x/12,4));
  const waves=.24*Math.sin(x*.21+z*.17)+.13*Math.sin(x*.44-z*.31)+.22*(fbm(x*.105,z*.12,913)-.5);
  const mound=.19*Math.exp(-Math.pow((x-9)/8.2,2))+ .14*Math.exp(-Math.pow((x+16)/7.3,2));
- return -2.35+shore*(2.35+broad+detail)+bankDetail+inland*band*(1-.9*seating)*(waves+mound);
+ // A small asymmetrical river inlet exposes water between the two banks.
+ // Leave the foreground, seating area and the existing tree roots alone.
+ const bay=(.92*Math.exp(-Math.pow((x+.5)/6.7,2))+.24*Math.exp(-Math.pow((x+22)/7.0,2)));
+ const cut=bay*Math.exp(-Math.pow((z-(nearBank(x)+4.5))/5.6,2))*(1-smoothstepLocal(-12,-8,z));
+ const roots=[[-7.8,-10.8],[-3.8,-10.8],[6.1,-13.2],[5.2,-11.8],[8.5,-13],[-15.4,-12.8]];
+ let keep=1;
+ for(const [rx,rz] of roots)keep*=smoothstepLocal(.55,2.3,Math.hypot(x-rx,z-rz));
+ return -2.35+shore*(2.35+broad+detail)+bankDetail+inland*band*(1-.9*seating)*(waves+mound)-cut*keep;
 }
 function distantBank(x,z){
  const d=farBank(x)-z,t=clamp((d+3.0)/11.2,0,1),r=t*t*(3-2*t);
@@ -358,22 +365,22 @@ function makeLake(small){
    vec2 i=floor(p),f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);
    return mix(mix(hashWater(i),hashWater(i+vec2(1.,0.)),f.x),mix(hashWater(i+vec2(0.,1.)),hashWater(i+vec2(1.,1.)),f.x),f.y);
   }
-  float heightWater(vec2 p){
+  float heightWater(vec2 p,float footprint){
    vec2 q=vec2(p.x*.38,p.y*1.17);
    q+=vec2(noiseWater(p*.23),noiseWater(p*.27+7.))*1.75;
    q.x-=time*.19;
    float a=noiseWater(q);
    float b=noiseWater(q*vec2(2.1,2.7)+vec2(time*.13,-time*.08));
    float c=noiseWater(q*vec2(4.4,5.9)+vec2(-time*.21,time*.14));
-   float footprint=max(length(dFdx(p)),length(dFdy(p)));
    return a*.64+b*.26*(1.-smoothstep(.25,.85,footprint))+c*.10*(1.-smoothstep(.12,.42,footprint));
   }
   void main(){
    vec2 p=world.xz;
    float deep=smoothstep(.015,.90,depthFade);
    float eps=.11;
-   float h=heightWater(p);
-   vec2 grad=vec2(heightWater(p+vec2(eps,0.))-heightWater(p-vec2(eps,0.)),heightWater(p+vec2(0.,eps))-heightWater(p-vec2(0.,eps)))/(2.*eps);
+   float footprint=max(length(dFdx(p)),length(dFdy(p)));
+   float h=heightWater(p,footprint);
+   vec2 grad=vec2(heightWater(p+vec2(eps,0.),footprint)-heightWater(p-vec2(eps,0.),footprint),heightWater(p+vec2(0.,eps),footprint)-heightWater(p-vec2(0.,eps),footprint))/(2.*eps);
    vec3 viewDir=normalize(cameraPosition-world);
    vec3 normal=normalize(vec3(-grad.x*.085,1.,-grad.y*.085));
    float fresnel=.035+.965*pow(1.-clamp(dot(viewDir,normal),0.,1.),4.5);
@@ -385,22 +392,29 @@ function makeLake(small){
    refl+=texture2D(reflection,uv+vec2(.0016,.0013)).rgb*.18;
    refl+=texture2D(reflection,uv-vec2(.0016,.0013)).rgb*.18;
    float lum=dot(refl,vec3(.2126,.7152,.0722));
-   vec3 naturalReflection=mix(vec3(lum),refl,.76)*vec3(.82,.91,.97);
+   vec3 naturalReflection=mix(vec3(lum),refl,.64)*vec3(.84,.96,1.03);
    naturalReflection=min(naturalReflection,vec3(.26,.30,.34));
-   vec3 shallow=vec3(.034,.046,.027),deepColor=vec3(.008,.021,.029);
+   vec3 shallow=vec3(.026,.044,.034),deepColor=vec3(.012,.029,.043);
    vec3 base=mix(shallow,deepColor,deep);
    // Irregular reflected sky even when the live reflection is unavailable.
    float broad=noiseWater(vec2(p.x*.10,p.y*.31)+vec2(-time*.022,.5));
-   vec3 skyFallback=mix(vec3(.018,.036,.048),vec3(.073,.094,.124),broad);
+   vec3 skyFallback=mix(vec3(.023,.047,.068),vec3(.079,.113,.152),broad);
    vec3 reflectedColor=mix(skyFallback,naturalReflection,reflectionReady*inside);
-   vec3 color=mix(base,reflectedColor,fresnel*mix(.38,.93,deep));
+   // A modest sky-colored component remains even where the opposite bank
+   // fills the planar reflection. Avoid a uniformly olive/black strip.
+   reflectedColor=mix(reflectedColor,skyFallback,.26*deep);
+   vec3 color=mix(base,reflectedColor,fresnel*mix(.36,.90,deep));
    // Broken moonlit facets: no regular sine stripes across the water.
    float sparkle=pow(clamp(1.-abs(grad.y+.11)*3.2-abs(grad.x)*1.25,0.,1.),7.);
    float patch=smoothstep(.32,.73,noiseWater(vec2(p.x*.27,p.y*.60)+vec2(-time*.07,1.3)));
-   color+=vec3(.037,.061,.080)*sparkle*patch*fresnel*deep;
-   color*=.88+.24*h;
-   float shore=1.-smoothstep(.10,1.10,shoreDistance);
-   color=mix(color,shallow,shore*.64);
+   color+=vec3(.038,.068,.095)*sparkle*patch*fresnel*deep;
+   // Broken silver facets at several orientations instead of parallel bands.
+   float facet=noiseWater(vec2(p.x*.84,p.y*2.6)+vec2(-time*.13,time*.06));
+   float glint=smoothstep(.68,.89,facet)*smoothstep(.24,.61,broad);
+   color+=vec3(.025,.043,.061)*glint*deep*fresnel;
+   color*=.87+.27*h;
+   float shore=1.-smoothstep(.12,1.35,shoreDistance);
+   color=mix(color,shallow,shore*.72);
    float edge=exp(-pow((shoreDistance-.21)*5.,2.));
    color+=vec3(.011,.015,.010)*edge*noiseWater(p*1.45);
    float haze=1.-exp(-length(cameraPosition-world)*length(cameraPosition-world)*.000035);
@@ -539,7 +553,7 @@ function makeMeadow(scene,rand,small){
   for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
    const x=zone.x0+(i+r())*(zone.x1-zone.x0)/cols,z=zone.z0+(j+r())*(zone.z1-zone.z0)/rows;
    if(k===1&&x>-18&&x<18&&z>-8&&z<18)continue;
-   const y=heightAt(x,z);if(y<-.95)continue;
+   const y=heightAt(x,z);if(y<Math.max(-.95,WATER_LEVEL+.13))continue;
    const seating=Math.exp(-Math.pow((z+3)/3.1,2))*Math.exp(-Math.pow(x/12,4));
    const broad=noise(x*.20,z*.24,87),far=1-smoothstepLocal(-18,-8,z);
    const transition=Math.exp(-Math.pow((z+10)/5.6,2));
