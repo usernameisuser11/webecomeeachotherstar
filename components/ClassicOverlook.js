@@ -287,26 +287,34 @@ function makeSky(){
  }
  void main(){
   vec3 d=normalize(dir);float alt=max(0.,d.y);
-  vec3 col=mix(vec3(.027,.040,.091),vec3(.0025,.006,.023),smoothstep(0.,.58,alt));
+  vec3 col=mix(vec3(.019,.030,.079),vec3(.002,.005,.020),smoothstep(0.,.58,alt));
   float horizon=exp(-abs(d.y+.02)*10.);
-  col+=vec3(.014,.019,.038)*horizon;
+  col+=vec3(.010,.014,.030)*horizon;
   vec3 plane=normalize(vec3(.62,.32,.39));
   vec3 warp=vec3(fb(d*7.+3.),fb(d*7.+17.),fb(d*7.+31.))-.5;
   vec3 q=d+warp*.075;
   float band=dot(q,plane);
-  float core=exp(-pow(band*10.5,2.));
-  float veil=exp(-pow(band*4.4,2.));
+  // Three soft galactic layers; multiplication avoids undefined pow of a negative band.
+  float core=exp(-band*band*104.);
+  float veil=exp(-band*band*16.8);
+  float halo=exp(-band*band*4.84);
   float cloud=fb(q*25.+vec3(0.,1.,5.));
   float wisps=fb(q*54.+vec3(8.,3.,2.));
   float dust=fb(q*37.+vec3(3.,9.,15.));
-  float lane=smoothstep(.39,.68,dust+.09*(wisps-.5));
-  float light=pow(clamp(cloud*.85+wisps*.25,0.,1.),1.7)*(1.-.76*lane);
-  vec3 cool=vec3(.053,.102,.215),violet=vec3(.128,.076,.215),rose=vec3(.18,.112,.203);
+  float lane=smoothstep(.37,.70,dust+.13*(wisps-.5));
+  float light=pow(clamp(cloud*.88+wisps*.22,0.,1.),1.65)*(1.-.74*lane);
+  vec3 cool=vec3(.045,.090,.210),violet=vec3(.132,.075,.225),rose=vec3(.175,.105,.205);
   vec3 spectrum=mix(cool,violet,smoothstep(.27,.72,cloud));
   spectrum=mix(spectrum,rose,smoothstep(.57,.85,wisps)*.45);
-  col+=veil*vec3(.022,.033,.077)*(.24+.76*cloud);
-  col+=core*spectrum*(.16+2.0*light);
-  col+=core*vec3(.115,.136,.194)*pow(light,2.)*.85;
+  col+=halo*vec3(.014,.012,.037)*(.24+.56*cloud);
+  col+=veil*vec3(.025,.026,.082)*(.18+.82*cloud);
+  col+=core*spectrum*(.15+2.15*light);
+  col+=core*vec3(.120,.140,.220)*light*light*.88;
+  float nebula=halo*smoothstep(.48,.82,cloud)*(.45+.55*wisps);
+  col+=vec3(.030,.018,.055)*nebula*.45;
+  // Irregular luminous knots separated by fine dark dust channels.
+  float knots=core*smoothstep(.58,.87,wisps)*smoothstep(.36,.65,cloud)*(1.-lane);
+  col+=vec3(.075,.096,.168)*knots*.7;
   // Fine dither below a display step, stable in screen space.
   col+=(h(vec3(gl_FragCoord.xy,0.))-.5)*.00065;
   gl_FragColor=vec4(max(col,vec3(0.)),1.);
@@ -317,20 +325,34 @@ function makeSky(){
 }
 function makeStars(rand){
  const p=[],sizes=[],phases=[],colors=[],strengths=[];
- const palette=["#c9dfff","#e3ebff","#ffffff","#fff0d3","#decaff"].map(v=>new T.Color(v));
+ const palette=["#d7e6ff","#edf3ff","#ffffff","#fff3dc","#e6d8ff"].map(v=>new T.Color(v));
  const starRand=random(83921);
- for(let i=0;i<11500;i++){
-  let x,y,z;
-  if(i<6500){x=(starRand()-.5)*2.3;y=starRand()*.98+.02;z=-.23-starRand()*1.5;}
-  else{
-   // Galactic dust band: sample the same inclined plane as the nebula.
-   x=(starRand()-.5)*2.1;z=-.55-starRand()*.95;
-   y=clamp((-.62*x-.39*z)/.32+(starRand()-.5)*.48,.03,1.3);
+ // Even solid-angle distribution over the upper sky, including the
+ // approved north-east view. Extra stars follow the same galactic plane.
+ const normal=new T.Vector3(.62,.32,.39).normalize();
+ const axis=new T.Vector3(0,1,0).cross(normal).normalize();
+ const tangent=new T.Vector3().crossVectors(normal,axis).normalize();
+ const v=new T.Vector3();
+ const count=11500;
+ for(let i=0;i<count;i++){
+  const az=starRand()*TAU;
+  if(i<7900){
+   const y=starRand()*.99+.01,rr=Math.sqrt(1-y*y);
+   v.set(Math.cos(az)*rr,y,Math.sin(az)*rr);
+  }else{
+   // Generate on the plane rather than clamping a computed Y value.
+   // The latter produced an artificial horizontal strip of stars.
+   const latitude=(starRand()+starRand()+starRand()-1.5)*.17;
+   v.copy(axis).multiplyScalar(Math.cos(az)*Math.cos(latitude))
+    .addScaledVector(tangent,Math.sin(az)*Math.cos(latitude))
+    .addScaledVector(normal,Math.sin(latitude));
+   if(v.y<0)v.negate();
   }
-  const v=new T.Vector3(x,y,z).normalize().multiplyScalar(270);
-  p.push(v.x,v.y,v.z);
-  const power=Math.pow(starRand(),5.6);
-  sizes.push(.62+power*3.4);strengths.push(.25+.75*Math.pow(starRand(),.65));phases.push(starRand()*TAU);
+  v.normalize().multiplyScalar(270);p.push(v.x,v.y,v.z);
+  const rank=starRand(),r=starRand();
+  const size=rank<.80?.72+r*.52:rank<.97?1.25+r*.95:2.2+r*2.0;
+  const intensity=rank<.80?.23+r*.32:rank<.97?.40+r*.28:.61+r*.29;
+  sizes.push(size);strengths.push(intensity);phases.push(starRand()*TAU);
   const c=palette[Math.floor(starRand()*palette.length)];colors.push(c.r,c.g,c.b);
  }
  const geo=new T.BufferGeometry();
@@ -343,10 +365,11 @@ function makeStars(rand){
  varying vec3 tint;varying float ph,lum;uniform float time;
  void main(){
   float r=length(gl_PointCoord-.5)*2.;
-  float core=exp(-r*r*11.);float halo=exp(-r*r*3.4)*.22;
-  float shimmer=.83+.17*sin(time*(.48+.28*sin(ph))+ph);
+  float core=exp(-r*r*10.5);float halo=exp(-r*r*3.1)*.18;
+  float shimmer=.93+.07*sin(time*(.48+.28*sin(ph))+ph);
   float alpha=(core+halo)*(1.-smoothstep(.74,1.,r))*lum*shimmer;
   gl_FragColor=vec4(tint,alpha);
+  #include <colorspace_fragment>
  }
  `});
  return new T.Points(geo,material);
