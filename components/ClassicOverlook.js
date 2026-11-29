@@ -62,7 +62,7 @@ function originalDistantBank(x,z){
  const fadeBack=smoothstepLocal(10.0+scallop,31.0+scallop,d);
  return base*(1-fadeBack)+(-7.7+.35*noise(x*.08,z*.08,934))*fadeBack;
 }
-const fogColor=new T.Color("#354c71");
+const fogColor=new T.Color("#293b58");
 // Shared, restrained meadow lighting. Green albedo is not overwritten by the
 // strongly blue directional lights used for mountains and sky.
 // One procedural shading model for the soil canopy and real grass geometry.
@@ -121,9 +121,9 @@ function turfMaterial(blades,wind){
     // Green moonlit meadow, not blue-painted soil. The light is deliberately
     // separate from the blue mountain lighting.
     float moon=clamp(.45-p.x*.016-p.y*.010,0.,1.);
-    col*=mix(vec3(.63,.71,.62),vec3(1.08,1.17,.94),moon);
+    col*=mix(vec3(.62,.76,.87),vec3(1.03,1.13,1.02),moon);
     float dist=length(cameraPosition-vWorld),haze=1.-exp(-dist*dist*.000055);
-    col=mix(col,vec3(.024,.048,.040),haze*.43);
+    col=mix(col,vec3(.016,.034,.032),haze*.43);
     gl_FragColor=vec4(col,1.);
     #include <colorspace_fragment>
    }
@@ -216,9 +216,9 @@ function valleyRidgeSurface(x,z){
 // The original three mountain height fields are retained. Merge their
 // bases with the green valley in world space, not in screen space.
 const classicRidges=[
- {height:mountainHeight(87,-61,17,15),dark:"#203a45",light:"#476477"},
- {height:mountainHeight(47,-99,30,23),dark:"#233952",light:"#57749b"},
- {height:mountainHeight(11,-143,42,29),dark:"#30466d",light:"#7089b1"}
+ {height:mountainHeight(87,-61,17,15),dark:"#162e3e",light:"#3b5871"},
+ {height:mountainHeight(47,-99,30,23),dark:"#1c304c",light:"#4b6392"},
+ {height:mountainHeight(11,-143,42,29),dark:"#293d60",light:"#6478a3"}
 ];
 function softMax(a,b,k){
  const h=Math.max(k-Math.abs(a-b),0)/k;
@@ -262,7 +262,7 @@ function classicGrassLight(x,z){
  const l=.5+.5*Math.sin(z*.28+x*.105+1.1*Math.sin(x*.14));
  const patch=fbm(x*.12,z*.17,811);
  // Broad irregular moonlit clearings with a cool, shaded foreground.
- return .62+.78*smoothstepLocal(.22,.84,l*.62+patch*.38);
+ return .46+.94*smoothstepLocal(.17,.83,l*.60+patch*.40);
 }
 function makeSky(){
  const geo=new T.SphereGeometry(340,48,32);
@@ -287,9 +287,9 @@ function makeSky(){
  }
  void main(){
   vec3 d=normalize(dir);float alt=max(0.,d.y);
-  vec3 col=mix(vec3(.061,.084,.157),vec3(.003,.008,.029),smoothstep(0.,.61,alt));
+  vec3 col=mix(vec3(.027,.040,.091),vec3(.0025,.006,.023),smoothstep(0.,.58,alt));
   float horizon=exp(-abs(d.y+.02)*10.);
-  col+=vec3(.031,.036,.060)*horizon;
+  col+=vec3(.014,.019,.038)*horizon;
   vec3 plane=normalize(vec3(.62,.32,.39));
   vec3 warp=vec3(fb(d*7.+3.),fb(d*7.+17.),fb(d*7.+31.))-.5;
   vec3 q=d+warp*.075;
@@ -301,11 +301,11 @@ function makeSky(){
   float dust=fb(q*37.+vec3(3.,9.,15.));
   float lane=smoothstep(.39,.68,dust+.09*(wisps-.5));
   float light=pow(clamp(cloud*.85+wisps*.25,0.,1.),1.7)*(1.-.76*lane);
-  vec3 cool=vec3(.062,.102,.194),violet=vec3(.145,.084,.212),rose=vec3(.20,.123,.19);
+  vec3 cool=vec3(.053,.102,.215),violet=vec3(.128,.076,.215),rose=vec3(.18,.112,.203);
   vec3 spectrum=mix(cool,violet,smoothstep(.27,.72,cloud));
   spectrum=mix(spectrum,rose,smoothstep(.57,.85,wisps)*.45);
   col+=veil*vec3(.022,.033,.077)*(.24+.76*cloud);
-  col+=core*spectrum*(.19+1.85*light);
+  col+=core*spectrum*(.16+2.0*light);
   col+=core*vec3(.115,.136,.194)*pow(light,2.)*.85;
   // Fine dither below a display step, stable in screen space.
   col+=(h(vec3(gl_FragCoord.xy,0.))-.5)*.00065;
@@ -361,7 +361,7 @@ function smoothstepLocal(a,b,x){const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t
 function farBankTint(x,z,y){
  const d=farBank(x)-z,moisture=smoothstepLocal(.02,.98,y-WATER_LEVEL);
  const shade=fbm(x*.13,z*.15,49),swath=noise(x*.085,z*.10,431);
- const wet=new T.Color("#354b37"),grass=new T.Color("#55794b"),deep=new T.Color("#2d4a3e");
+ const wet=new T.Color("#293e36"),grass=new T.Color("#466a48"),deep=new T.Color("#243f3d");
  const c=wet.lerp(grass,moisture*(.34+.57*shade));
  const meadowPatch=noise(x*.23,z*.28,619);
  c.lerp(deep,.10+.28*swath+.25*smoothstepLocal(12,48,d));
@@ -389,7 +389,7 @@ function makeFarBank(small){
  const nx=small?220:340,nz=small?160:224;
  const g=new T.PlaneGeometry(260,196,nx,nz);g.rotateX(-Math.PI/2);
  const p=g.attributes.position,colors=[];
- const green=new T.Color("#3f6944"),wet=new T.Color("#293e37");
+ const green=new T.Color("#365744"),wet=new T.Color("#223b38");
  const ridgeColors=classicRidges.map(r=>[new T.Color(r.dark),new T.Color(r.light)]);
  for(let i=0;i<p.count;i++){
   const x=p.getX(i),v=(p.getZ(i)+98)/196;
@@ -408,13 +408,13 @@ function makeFarBank(small){
   color.lerp(new T.Color("#284b42"),forestTone*.76);
   color.lerp(rock,transition);
   const leftRock=leftRearMask(x,z)*smoothstepLocal(1,7,y);
-  color.lerp(new T.Color("#50658b"),leftRock*.29);
+  color.lerp(new T.Color("#3d547e"),leftRock*.24);
   // Reduce uniform green paint underneath the individual crowns.
   const leftForest=leftForestMask(x,z)*(1-smoothstepLocal(7,12,y));
   color.lerp(new T.Color("#29443e"),leftForest*.38*(.6+.4*variation));
-  color.lerp(new T.Color("#455c87"),smoothstepLocal(65,185,-z)*.30);
+  color.lerp(new T.Color("#364968"),smoothstepLocal(65,185,-z)*.28);
   const grassPatch=1-smoothstepLocal(13,31,d);
- color.lerp(new T.Color("#50674c"),grassPatch*.19*smoothstepLocal(.35,.74,fbm(x*.21,z*.25,913)));
+ color.lerp(new T.Color("#506d50"),grassPatch*.22*smoothstepLocal(.35,.74,fbm(x*.21,z*.25,913)));
  color.multiplyScalar(.84+.23*noise(x*.72,z*.88,847)+.10*fbm(x*.24,z*.29,901));
   colors.push(color.r,color.g,color.b);
  }
@@ -423,8 +423,9 @@ function makeFarBank(small){
  const light=new T.Vector3(-.62,.73,.28).normalize();
  for(let i=0;i<n.count;i++){
   const dot=Math.max(0,n.getX(i)*light.x+n.getY(i)*light.y+n.getZ(i)*light.z);
-  const shade=.47+.88*dot;
-  c.setXYZ(i,c.getX(i)*shade,c.getY(i)*shade,c.getZ(i)*shade);
+  const shade=.35+.86*dot;
+  const dark=1-dot;
+  c.setXYZ(i,c.getX(i)*shade*(1-.13*dark),c.getY(i)*shade,c.getZ(i)*shade*(1+.13*dark));
  }
  const material=new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide,toneMapped:false,fog:false});
  const mesh=new T.Mesh(g,material);mesh.layers.enable(1);return mesh;
@@ -509,15 +510,15 @@ function makeLake(small){
    float lum=dot(refl,vec3(.2126,.7152,.0722));
    vec3 naturalReflection=mix(vec3(lum),refl,.64)*vec3(.84,.96,1.03);
    naturalReflection=min(naturalReflection,vec3(.26,.30,.34));
-   vec3 shallow=vec3(.026,.044,.034),deepColor=vec3(.012,.029,.043);
+   vec3 shallow=vec3(.016,.035,.033),deepColor=vec3(.007,.019,.037);
    vec3 base=mix(shallow,deepColor,deep);
    // Irregular reflected sky even when the live reflection is unavailable.
    float broad=noiseWater(vec2(p.x*.10,p.y*.31)+vec2(-time*.022,.5));
-   vec3 skyFallback=mix(vec3(.023,.047,.068),vec3(.079,.113,.152),broad);
+   vec3 skyFallback=mix(vec3(.013,.028,.054),vec3(.052,.086,.137),broad);
    vec3 reflectedColor=mix(skyFallback,naturalReflection,reflectionReady*inside);
    // A modest sky-colored component remains even where the opposite bank
    // fills the planar reflection. Avoid a uniformly olive/black strip.
-   reflectedColor=mix(reflectedColor,skyFallback,.26*deep);
+   reflectedColor=mix(reflectedColor,skyFallback,.37*deep);
    vec3 color=mix(base,reflectedColor,fresnel*mix(.36,.90,deep));
    // Broken moonlit facets: no regular sine stripes across the water.
    float sparkle=pow(clamp(1.-abs(grad.y+.11)*3.2-abs(grad.x)*1.25,0.,1.),7.);
@@ -526,7 +527,7 @@ function makeLake(small){
    // Broken silver facets at several orientations instead of parallel bands.
    float facet=noiseWater(vec2(p.x*.84,p.y*2.6)+vec2(-time*.13,time*.06));
    float glint=smoothstep(.68,.89,facet)*smoothstep(.24,.61,broad);
-   color+=vec3(.025,.043,.061)*glint*deep*fresnel;
+   color+=vec3(.035,.057,.084)*glint*deep*fresnel;
    color*=.87+.27*h;
    float shore=1.-smoothstep(.12,1.35,shoreDistance);
    color=mix(color,shallow,shore*.72);
@@ -648,7 +649,7 @@ function makeMeadow(scene,rand,small){
    `);
  };
  mat.customProgramCacheKey=()=>"visible-grass-basic-v1";
- const deep=new T.Color("#284a32"),green=new T.Color("#83a65c"),c=new T.Color();
+ const deep=new T.Color("#203c34"),green=new T.Color("#72975b"),c=new T.Color();
  // Cache exact triangular heightfield. Thousands of patches can sample it
  // without evaluating fractal noise four times per patch.
  const nx=small?180:220,nz=Math.round(nx*.64),dx=140/nx,dz=100/nz;
@@ -688,7 +689,11 @@ function makeMeadow(scene,rand,small){
    const transition=Math.exp(-Math.pow((z+10)/5.6,2));
    const damp=clamp((z-nearBank(x)-3)/9,0,1);
    const swath=noise(x*.18,z*.21,842);
-   c.copy(deep).lerp(green,blend).multiplyScalar((.86+.17*broad)*(1+transition*(swath-.5)*.12-.07*transition*(1-damp)));c.multiplyScalar(classicGrassLight(x,z));mesh.setColorAt(i,c);
+   c.copy(deep).lerp(green,blend).multiplyScalar((.86+.17*broad)*(1+transition*(swath-.5)*.12-.07*transition*(1-damp)));const moon=classicGrassLight(x,z);
+   c.multiplyScalar(moon);
+   // Blue-green shadow fill and restrained silver-green moonlit grass tips.
+   c.r*=.82+.19*moon;c.g*=.93+.06*moon;c.b*=1.13-.08*moon;
+   mesh.setColorAt(i,c);
   }
   mesh.instanceMatrix.needsUpdate=true;mesh.instanceColor.needsUpdate=true;
   mesh.computeBoundingSphere();mesh.frustumCulled=false;scene.add(mesh);
@@ -778,7 +783,7 @@ function makeFoothillWoodland(scene,small){
  leafGeo.setAttribute("position",new T.Float32BufferAttribute(p,3));leafGeo.setIndex(idx);leafGeo.computeVertexNormals();
  const leafMat=new T.MeshBasicMaterial({color:"#ffffff",side:T.DoubleSide,toneMapped:false,fog:true});
  const per=small?96:140,leaves=new T.InstancedMesh(leafGeo,leafMat,sites.length*per);
- const dark=new T.Color("#304939"),mid=new T.Color("#506749"),light=new T.Color("#849b70"),haze=new T.Color("#50657a");
+ const dark=new T.Color("#253d36"),mid=new T.Color("#425d47"),light=new T.Color("#758f70"),haze=new T.Color("#465e73");
  const up=new T.Vector3(0,1,0),dir=new T.Vector3(),start=new T.Vector3(),end=new T.Vector3();
  let li=0,bi=0;
  function branch(ax,ay,az,bx,by,bz,radius){
@@ -849,7 +854,7 @@ function makeFieldTransition(scene,small){
  }
  const g=lawnPatch(1307,3,9);
  const mat=new T.MeshBasicMaterial({color:"#ffffff",vertexColors:true,side:T.DoubleSide,toneMapped:false,fog:false});
- const mesh=new T.InstancedMesh(g,mat,items.length),dark=new T.Color("#315326"),light=new T.Color("#668a41");
+ const mesh=new T.InstancedMesh(g,mat,items.length),dark=new T.Color("#264b36"),light=new T.Color("#5c8050");
  items.forEach(([x,y,z,h,t],i)=>{
   o.position.set(x,y-.018,z);o.rotation.set(0,r()*TAU,0);
   const width=.17+r()*.12;o.scale.set(width,h,width);o.updateMatrix();
@@ -900,7 +905,7 @@ function makeRiverEdges(scene,small){
 
 function makeGroundCover(scene,small){
  const r=random(91401),positions=[],colors=[],indices=[];
- const shadow=new T.Color("#344b35"),tip=new T.Color("#7a9261");
+ const shadow=new T.Color("#2c4539"),tip=new T.Color("#6d8b61");
  for(let frond=0;frond<7;frond++){
   const a=frond*TAU/7+r()*.25,dx=Math.cos(a),dz=Math.sin(a),bx=-dz,bz=dx;
   const len=.65+r()*.35;
@@ -978,7 +983,7 @@ function curveOf(a,b,c){return new T.CatmullRomCurve3([a,b,c]);}
 // Deciduous woodland, with the original memory tree kept separately.
 function makeWoodland(scene,rand,small,distant=false){
  const r=random(distant?731459:839127),data={p:[],c:[],i:[]},clusters=[],o=new T.Object3D();
- const bark=new T.Color("#594b40"),dark=new T.Color("#34583b"),light=new T.Color("#72955d");
+ const bark=new T.Color("#514940"),dark=new T.Color("#234638"),light=new T.Color("#688962");
  // A few deciduous trees frame the clearing, with the memory tree remaining
  // the distinctive foreground specimen. No evenly spaced avenue or conical crowns.
  const sites=small?[
@@ -1134,7 +1139,7 @@ function makeMemoryTree(scene,rand,small){
  leafGeo.setAttribute("position",new T.Float32BufferAttribute(lp,3));leafGeo.setAttribute("color",new T.Float32BufferAttribute(lc,3));leafGeo.setIndex(li);leafGeo.computeVertexNormals();
  const mat=new T.MeshStandardMaterial({color:"#ffffff",vertexColors:true,emissive:"#407d72",emissiveIntensity:.30,roughness:.85,side:T.DoubleSide});
  const each=small?18:29,leaves=new T.InstancedMesh(leafGeo,mat,twigs.length*each),o=new T.Object3D();
- const a=new T.Color("#486b59"),b=new T.Color("#94b49a"),Y=new T.Vector3(0,1,0);
+ const a=new T.Color("#365a4d"),b=new T.Color("#8eae95"),Y=new T.Vector3(0,1,0);
  let k=0;
  for(const twig of twigs){
   for(let i=0;i<each;i++){
@@ -1188,7 +1193,7 @@ function makeValleyMist(){
 export function createClassicOverlook(){
  const small=window.innerWidth<760||window.innerWidth/window.innerHeight<.85,rand=random(2261127);
  const renderer=new T.WebGLRenderer({antialias:!small,powerPreference:"high-performance",alpha:false,preserveDrawingBuffer:true});
- renderer.setPixelRatio(1);renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.13;
+ renderer.setPixelRatio(1);renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.04;
  const scene=new T.Scene();scene.fog=new T.FogExp2(fogColor,.009);
  // Preview bearings: north is -Z, east is +X. Orbit the shared seating
  // center instead of turning away from the people or walking into the river.
@@ -1199,15 +1204,15 @@ export function createClassicOverlook(){
  const camera=new T.PerspectiveCamera(small?58:49,1,.1,700);
  camera.position.set(-18*sy,small?5:3,seatZ+18*cy);
  camera.lookAt(camera.position.x+63*sy,small?10:9.4,camera.position.z-63*cy);
- const ambient=new T.HemisphereLight("#c3d2ff","#48564b",1.60);scene.add(ambient);
- const moonlight=new T.DirectionalLight("#c6d9ff",2.35);moonlight.position.set(-28,19,-30);scene.add(moonlight);
- const rim=new T.DirectionalLight("#f0c5b4",.52);rim.position.set(35,8,-40);scene.add(rim);
+ const ambient=new T.HemisphereLight("#b8d0ff","#3d5049",1.24);scene.add(ambient);
+ const moonlight=new T.DirectionalLight("#d2e2ff",2.20);moonlight.position.set(-28,19,-30);scene.add(moonlight);
+ const rim=new T.DirectionalLight("#b0c7ec",.40);rim.position.set(35,8,-40);scene.add(rim);
  const sky=makeSky(),stars=makeStars(rand);scene.add(sky,stars);sky.layers.enable(1);stars.layers.enable(1);
  // Mountain surfaces are merged into makeFarBank below.
  for(const object of scene.children)if(object.isMesh||object.isLight)object.layers.enable(1);
  scene.add(makeFarBank(small));makeDistantGroundCover(scene,small);makeFarShoreStones(scene,small);makeFoothillWoodland(scene,small);
  const lake=makeLake(small);scene.add(lake.mesh);
- scene.add(meshTerrain(140,100,small?180:220,21,ground,"#264b23","#608b40"));
+ scene.add(meshTerrain(140,100,small?180:220,21,ground,"#203b30","#577e4c"));
  const wind=makeMeadow(scene,rand,small);makeRocks(scene,rand);makeRiverEdges(scene,small);makeFieldTransition(scene,small);
  const beforeForest=new Set(scene.children);makeWoodland(scene,rand,small);makeWoodland(scene,rand,small,true);
  for(const object of scene.children)if(!beforeForest.has(object))object.layers.enable(1);
