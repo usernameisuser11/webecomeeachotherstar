@@ -65,13 +65,16 @@ function makeReferenceMountain(ridge,index,small){
   for(let i=0;i<=nx;i++){
    const u=-.23+1.46*i/nx,silhouette=traceValue(ridge.points,u);
    const envelope=Math.sin(Math.PI*t);
-   const z=ridge.z+(front?ridge.front-ridge.z:ridge.back-ridge.z)*t+envelope*3.4*Math.sin(u*18+index);
-   const baseV=front?(.728+index*.006):.76;
-   const fine=fbm(u*37+index*7,t*7,301+index*49)-.5;
-   const gully=Math.sin(u*90+t*3.1+2*noise(u*17,t*3,722+index));
-   const v=silhouette+(baseV-silhouette)*Math.pow(t,.88)+(fine*.029+gully*.0045)*envelope;
+   const fan=u+(u-.5)*t*.14;
+   const fine=fbm(fan*27+index*7,t*4.8,301+index*49)-.5;
+   const ravine=Math.pow(1-Math.abs(2*fbm(fan*44+2.1*t,t*3.5,722+index)-1),3);
+   const gully=Math.sin(fan*102+t*2.2+2*noise(fan*18,t*2.8,722+index));
+   const endZ=front?Math.min(ridge.front,-42):ridge.back;
+   const z=ridge.z+(endZ-ridge.z)*t+envelope*(5.0*fine+2.4*gully-5.8*ravine);
+   const baseV=front?.710:.74;
+   const v=silhouette+(baseV-silhouette)*Math.pow(t,.91)+(fine*.036+gully*.006+ravine*.015)*envelope;
    const p=refAtZ(u,v,z);positions.push(...p);
-   const tone=clamp(.44+.29*fine+.10*gully+.12*(1-t),0,1);
+   const tone=clamp(.35+.35*fine+.16*gully-.24*ravine+.12*(1-t),0,1);
    const col=dark.clone().lerp(light,tone);
    col.multiplyScalar(.85+.24*noise(u*72,t*16,198+index));
    colors.push(col.r,col.g,col.b);
@@ -88,11 +91,37 @@ function makeReferenceMountain(ridge,index,small){
  for(let i=0;i<n.count;i++){
   const ny=n.getY(i),sign=ny<0?-1:1;
   const dot=sign*(n.getX(i)*sun.x+ny*sun.y+n.getZ(i)*sun.z);
-  const lit=.72+.45*Math.max(0,dot);
+  const lit=.49+.81*Math.max(0,dot);
   col.setXYZ(i,col.getX(i)*lit,col.getY(i)*lit,col.getZ(i)*lit);
  }
  const m=new T.Mesh(g,new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide,toneMapped:false,fog:false}));
- m.layers.enable(1);return m;
+ m.layers.enable(1);
+ if(index<2)return m;
+ const group=new T.Group();group.add(m);
+ const r=random(74311+index*37),o=new T.Object3D(),trees=[];
+ const geo=new T.IcosahedronGeometry(1,1),p=geo.attributes.position;
+ for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i),f=.83+.28*noise(x*4+y,z*3-y,381);p.setXYZ(i,x*f,y*f,z*f);}
+ geo.computeVertexNormals();
+ for(let j=backRows+3;j<total-3;j+=small?2:1){
+  const t=(j-backRows)/frontRows;
+  for(let i=4;i<nx-4;i+=small?2:1){
+   const k=j*cols+i,x=positions[k*3],y=positions[k*3+1],z=positions[k*3+2];
+   const cover=fbm(x*.12,z*.19,914+index);
+   if(t<.13||t>.84||cover<.40||r()>.64||y<WATER_LEVEL+.20)continue;
+   const size=(.29+r()*.56)*(index===2?1.22:.85);
+   trees.push([x,y,z,size]);
+  }
+ }
+ const forest=new T.InstancedMesh(geo,new T.MeshBasicMaterial({color:"#ffffff",toneMapped:false}),trees.length*3);
+ const a=new T.Color(index===2?"#203e4b":"#203f35"),b=new T.Color(index===2?"#4a6872":"#4e7050");
+ let k=0;
+ for(const [x,y,z,size] of trees)for(let j=0;j<3;j++){
+  const angle=j*TAU/3+r()*.7;
+  o.position.set(x+Math.cos(angle)*size*.48,y+size*.52,z+Math.sin(angle)*size*.48);
+  o.rotation.set(r()*.3,r()*TAU,r()*.3);o.scale.set(size*(.78+r()*.28),size*(.62+r()*.38),size*(.77+r()*.28));o.updateMatrix();
+  forest.setMatrixAt(k,o.matrix);forest.setColorAt(k++,a.clone().lerp(b,.22+r()*.62));
+ }
+ forest.layers.enable(1);forest.computeBoundingSphere();group.add(forest);return group;
 }
 function referenceRoot(u,v){
  // First visible intersection of the reference camera ray and the grass.
@@ -113,15 +142,42 @@ function referenceRoot(u,v){
 // The two banks follow different curves. Their spacing varies gently across
 // the valley, with a wider bend to one side and a narrower distant channel.
 function nearBank(x){
- if(REFERENCE_3D)return traceValue(referenceNear,x)-3.7;
+ if(REFERENCE_3D)return traceValue(referenceNear,x);
  return -20.8+2.8*Math.cos(x*.094+.48)+1.15*Math.sin(x*.218)+(noise(x*.095,0,113)-.5)*2.4;
 }
 function farBank(x){
- if(REFERENCE_3D)return traceValue(referenceFar,x)+3.4;
+ if(REFERENCE_3D)return traceValue(referenceFar,x);
  return -43.0+4.1*Math.sin(x*.071-.55)+1.7*Math.sin(x*.16+1.2)+(noise(x*.065,0,192)-.5)*2.2
   -2.1*Math.exp(-Math.pow((x-5)/13,2))+.95*Math.sin(x*.27+.8);
 }
+function referenceMeadow(x,z){
+ const d=z-nearBank(x);
+ const roll=.34*Math.sin(x*.19+z*.31)+.19*Math.sin(x*.37-z*.43)+.18*(fbm(x*.24,z*.22,951)-.5);
+ const land=WATER_LEVEL+1.7+roll+.20*Math.exp(-Math.pow((z-4)/5,2));
+ let y=d<0?WATER_LEVEL+Math.max(-1.4,d*.34):WATER_LEVEL+(land-WATER_LEVEL)*smoothstepLocal(0,5,d);
+ const D=15-z;
+ if(D>2&&d>0){
+  const dy=y-3,depth=D*refCos+dy*refSin;
+  const u=.5+x/(2*REF_ASPECT*REF_TAN*depth);
+  const cap=refAtZ(u,traceValue(REF_NEAR_UV,u)+.008,z)[1];
+  y=Math.min(y,Math.max(WATER_LEVEL+.012,cap));
+ }
+ return y;
+}
+function referenceFarTerrain(x,z){
+ const d=farBank(x)-z;
+ if(d<0)return WATER_LEVEL+Math.max(-1.6,d*.31);
+ const roll=.37*Math.sin(x*.16+z*.25)+.22*Math.sin(x*.33-z*.16)+.34*(fbm(x*.12,z*.18,515)-.5);
+ const hill=1.5+roll+.48*Math.exp(-Math.pow((d-9)/5,2));
+ const rising=WATER_LEVEL+hill*smoothstepLocal(0,7,d);
+ return rising*(1-smoothstepLocal(13,26,d))+(-3.1)*smoothstepLocal(13,26,d);
+}
+function referenceGrassLight(x,z){
+ const broad=.5+.5*Math.sin(z*.39+x*.12+1.2*Math.sin(x*.13));
+ return .50+.80*smoothstepLocal(.16,.82,broad*.73+fbm(x*.16,z*.22,965)*.27);
+}
 function ground(x,z){
+ if(REFERENCE_3D)return referenceMeadow(x,z);
  const t=clamp((z-nearBank(x))/8.5,0,1),shore=t*t*(3-2*t);
  const broad=-.72+1.42*Math.exp(-Math.pow((z-3)/24,2));
  const detail=.32*(fbm(x*.085,z*.085,39)-.5)+.065*Math.sin(x*.28+z*.17);
@@ -143,6 +199,7 @@ function ground(x,z){
  return -2.35+shore*(2.35+broad+detail)+bankDetail+inland*band*(1-.9*seating)*(waves+mound)-cut*keep;
 }
 function distantBank(x,z){
+ if(REFERENCE_3D)return referenceFarTerrain(x,z);
  const d=farBank(x)-z,t=clamp((d+3.0)/11.2,0,1),r=t*t*(3-2*t);
  const terrain=.16+.74*fbm(x*.10,z*.13,319)+.24*Math.sin(x*.11+z*.19)+.12*Math.sin(x*.31-z*.12);
  // Low foothills rise behind the opposite shoreline, leaving the water's
@@ -246,6 +303,7 @@ function meshTerrain(width,depth,segments,z0,height,low,high){
       const wet=1-clamp((y-WATER_LEVEL)/.85,0,1);
       if(wet>0)c.lerp(new T.Color("#424b3d"),wet*.78);
     }
+    if(REFERENCE_3D&&meadow)c.multiplyScalar(referenceGrassLight(x,z));
     col.push(c.r,c.g,c.b);
   }
   geo.setAttribute("color",new T.Float32BufferAttribute(col,3));geo.computeVertexNormals();
@@ -331,9 +389,9 @@ function makeSky(){
  }
  void main(){
   vec3 d=normalize(dir);float alt=max(0.,d.y);
-  vec3 col=mix(vec3(.061,.084,.157),vec3(.003,.008,.029),smoothstep(0.,.61,alt));
+  vec3 col=mix(${REFERENCE_3D?'vec3(.028,.044,.111),vec3(.001,.004,.018)':'vec3(.061,.084,.157),vec3(.003,.008,.029)'},smoothstep(0.,.61,alt));
   float horizon=exp(-abs(d.y+.02)*10.);
-  col+=vec3(.031,.036,.060)*horizon;
+  col+=${REFERENCE_3D?'vec3(.016,.023,.062)':'vec3(.031,.036,.060)'}*horizon;
   vec3 plane=normalize(vec3(.62,.32,.39));
   vec3 warp=vec3(fb(d*7.+3.),fb(d*7.+17.),fb(d*7.+31.))-.5;
   vec3 q=d+warp*.075;
@@ -350,7 +408,7 @@ function makeSky(){
   spectrum=mix(spectrum,rose,smoothstep(.57,.85,wisps)*.45);
   col+=veil*vec3(.022,.033,.077)*(.24+.76*cloud);
   col+=core*spectrum*(.19+1.85*light);
-  col+=core*vec3(.115,.136,.194)*pow(light,2.)*.85;
+  col+=core*vec3(.115,.136,.194)*pow(light,2.)*${REFERENCE_3D?'2.1':'.85'};
   // Fine dither below a display step, stable in screen space.
   col+=(h(vec3(gl_FragCoord.xy,0.))-.5)*.00065;
   gl_FragColor=vec4(max(col,vec3(0.)),1.);
@@ -457,6 +515,7 @@ function makeFarBank(small){
 // Find the actual terrain/water intersection for each cross-section.
 // Keep a small overlap below dry ground so triangulation cannot expose seams.
 function riverShore(x,far){
+ if(REFERENCE_3D)return far?farBank(x):nearBank(x);
  const base=far?farBank(x):nearBank(x),height=far?distantBank:ground;
  let lo=base-8,hi=base+12;
  for(let i=0;i<15;i++){
@@ -672,7 +731,7 @@ function makeMeadow(scene,rand,small){
    `);
  };
  mat.customProgramCacheKey=()=>"visible-grass-basic-v1";
- const deep=new T.Color("#305324"),green=new T.Color("#679845"),c=new T.Color();
+ const deep=new T.Color(REFERENCE_3D?"#183b30":"#305324"),green=new T.Color(REFERENCE_3D?"#8ba95e":"#679845"),c=new T.Color();
  // Cache exact triangular heightfield. Thousands of patches can sample it
  // without evaluating fractal noise four times per patch.
  const nx=small?180:220,nz=Math.round(nx*.64),dx=140/nx,dz=100/nz;
@@ -712,7 +771,7 @@ function makeMeadow(scene,rand,small){
    const transition=Math.exp(-Math.pow((z+10)/5.6,2));
    const damp=clamp((z-nearBank(x)-3)/9,0,1);
    const swath=noise(x*.18,z*.21,842);
-   c.copy(deep).lerp(green,blend).multiplyScalar((.86+.17*broad)*(1+transition*(swath-.5)*.12-.07*transition*(1-damp)));mesh.setColorAt(i,c);
+   c.copy(deep).lerp(green,blend).multiplyScalar((.86+.17*broad)*(1+transition*(swath-.5)*.12-.07*transition*(1-damp)));if(REFERENCE_3D)c.multiplyScalar(referenceGrassLight(x,z));mesh.setColorAt(i,c);
   }
   mesh.instanceMatrix.needsUpdate=true;mesh.instanceColor.needsUpdate=true;
   mesh.computeBoundingSphere();mesh.frustumCulled=false;scene.add(mesh);
@@ -1173,7 +1232,7 @@ export function createLiveOverlook(){
  for(const object of scene.children)if(object.isMesh||object.isLight)object.layers.enable(1);
  scene.add(makeFarBank(small));makeDistantGroundCover(scene,small);makeFarShoreStones(scene,small);
  const lake=makeLake(small);scene.add(lake.mesh);
- scene.add(meshTerrain(140,100,small?180:220,21,ground,"#264b23","#608b40"));
+ scene.add(meshTerrain(140,100,small?180:220,21,ground,REFERENCE_3D?"#193b30":"#264b23",REFERENCE_3D?"#718d52":"#608b40"));
  const wind=makeMeadow(scene,rand,small);makeRocks(scene,rand);makeRiverEdges(scene,small);makeFieldTransition(scene,small);
  const beforeForest=new Set(scene.children);makeWoodland(scene,rand,small);makeWoodland(scene,rand,small,true);
  for(const object of scene.children)if(!beforeForest.has(object))object.layers.enable(1);
