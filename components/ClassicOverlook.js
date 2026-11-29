@@ -224,6 +224,19 @@ function softMax(a,b,k){
  const h=Math.max(k-Math.abs(a-b),0)/k;
  return Math.max(a,b)+h*h*k*.25;
 }
+// Screen-left in the approved NE view is +X near z=-90, not world -X.
+function leftRearMask(x,z){
+ const t=(x+z+3)/Math.max(1,x-z+21.45);
+ return smoothstepLocal(-.43,-.25,t)*(1-smoothstepLocal(-.12,-.045,t))
+  *smoothstepLocal(22,34,x)*(1-smoothstepLocal(73,88,x))
+  *smoothstepLocal(-127,-107,z)*(1-smoothstepLocal(-77,-66,z));
+}
+function leftForestMask(x,z){
+ const t=(x+z+3)/Math.max(1,x-z+21.45);
+ return smoothstepLocal(-.43,-.26,t)*(1-smoothstepLocal(-.085,-.025,t))
+  *smoothstepLocal(20,30,x)*(1-smoothstepLocal(68,80,x))
+  *smoothstepLocal(-105,-92,z)*(1-smoothstepLocal(-57,-52,z));
+}
 function distantBank(x,z){
  const d=farBank(x)-z;
  const bank=originalDistantBank(x,z);
@@ -235,7 +248,14 @@ function distantBank(x,z){
  // Its amplitude fades before the high ridges and at the shoreline.
  const envelope=smoothstepLocal(8,19,d)*(1-smoothstepLocal(38,60,d));
  const hills=1.25*Math.pow(fbm(x*.055,z*.064,872),1.25)+.65*noise(x*.075,z*.091,813);
- return bank+(combined-bank)*smoothstepLocal(7,17,d)+envelope*hills;
+ const base=bank+(combined-bank)*smoothstepLocal(7,17,d)+envelope*hills;
+ const mask=leftRearMask(x,z)*smoothstepLocal(20,32,d);
+ if(mask<.0001)return base;
+ const peak=4.1*Math.exp(-Math.pow((x-51)/13,2)-Math.pow((z+91)/17,2));
+ const shoulder=2.3*Math.exp(-Math.pow((x-64)/12,2)-Math.pow((z+103)/19,2));
+ const fold=1-Math.abs(2*fbm(x*.105+z*.026,z*.045,981)-1);
+ const ravine=.95*Math.pow(fold,3)*smoothstepLocal(-1,6,base);
+ return base+mask*(peak+shoulder-ravine);
 }
 function classicGrassLight(x,z){
  const l=.5+.5*Math.sin(z*.28+x*.105+1.1*Math.sin(x*.14));
@@ -386,6 +406,11 @@ function makeFarBank(small){
   const forestTone=smoothstepLocal(.34,.68,fbm(x*.09,z*.11,814))*smoothstepLocal(7,20,d)*(1-smoothstepLocal(42,70,d));
   color.lerp(new T.Color("#284b42"),forestTone*.76);
   color.lerp(rock,transition);
+  const leftRock=leftRearMask(x,z)*smoothstepLocal(1,7,y);
+  color.lerp(new T.Color("#50658b"),leftRock*.29);
+  // Reduce uniform green paint underneath the individual crowns.
+  const leftForest=leftForestMask(x,z)*(1-smoothstepLocal(7,12,y));
+  color.lerp(new T.Color("#29443e"),leftForest*.38*(.6+.4*variation));
   color.lerp(new T.Color("#455c87"),smoothstepLocal(65,185,-z)*.30);
   color.multiplyScalar(.90+.18*noise(x*.72,z*.88,847));
   colors.push(color.r,color.g,color.b);
@@ -723,18 +748,78 @@ function makeFoothillWoodland(scene,small){
  }
  geo.computeVertexNormals();
  const m=new T.MeshStandardMaterial({color:"#ffffff",roughness:1,flatShading:false});
- const trees=new T.InstancedMesh(geo,m,sites.length*3);
+ const targeted=site=>leftForestMask(site[0],site[2])>.15;
+ const originalCount=sites.filter(site=>!targeted(site)).length;
+ const trees=new T.InstancedMesh(geo,m,originalCount*3);
  const dark=new T.Color("#203e37"),light=new T.Color("#41644d");
  let k=0;
- for(const [x,y,z,size,mask] of sites)for(let j=0;j<3;j++){
+ for(const site of sites)for(let j=0;j<3;j++){
+  const [x,y,z,size,mask]=site;
   const a=j*TAU/3+r()*.55;
   o.position.set(x+Math.cos(a)*size*.35,y+size*(.52+r()*.23),z+Math.sin(a)*size*.35);
   o.rotation.set((r()-.5)*.3,r()*TAU,(r()-.5)*.25);
   o.scale.set(size*(.58+r()*.25),size*(.62+r()*.30),size*(.58+r()*.25));
-  o.updateMatrix();trees.setMatrixAt(k,o.matrix);
-  trees.setColorAt(k++,dark.clone().lerp(light,clamp(mask*.65+r()*.30,0,1)));
+  o.updateMatrix();
+  const tint=dark.clone().lerp(light,clamp(mask*.65+r()*.30,0,1));
+  if(!targeted(site)){trees.setMatrixAt(k,o.matrix);trees.setColorAt(k++,tint);}
  }
- trees.instanceMatrix.needsUpdate=true;trees.instanceColor.needsUpdate=true;trees.computeBoundingSphere();trees.layers.enable(1);scene.add(trees);
+ if(originalCount){trees.instanceMatrix.needsUpdate=true;trees.instanceColor.needsUpdate=true;trees.computeBoundingSphere();trees.layers.enable(1);scene.add(trees);}
+ else{geo.dispose();m.dispose();}
+ makeLeftFoothillGroves(scene,small);
+}
+function makeLeftFoothillGroves(scene,small){
+ const r=random(458013),o=new T.Object3D(),sites=[];
+ // Separated irregular groves on three depth bands, rooted in the actual terrain.
+ const groves=[[32,-61,7,5,.9],[40,-68,8,6,.75],[46,-78,9,7,.86],
+  [53,-88,8,7,.70],[58,-72,6,6,.62],[39,-82,6,7,.6]];
+ const step=small?1.65:1.35;
+ for(let gx=24;gx<76;gx+=step)for(let gz=-96;gz<-54;gz+=step){
+  const x=gx+r()*step,z=gz+r()*step,mask=leftForestMask(x,z);
+  if(mask<.15)continue;
+  let density=0;
+  for(const [cx,cz,rx,rz,p] of groves)density=Math.max(density,p*Math.exp(-2*((x-cx)**2/rx**2+(z-cz)**2/rz**2)));
+  if(r()>mask*density*(.65+.35*noise(x*.55,z*.61,982)))continue;
+  const y=distantBank(x,z),d=farBank(x)-z;
+  if(d<15||d>52||y<WATER_LEVEL+.55||y>10.4)continue;
+  const dx=distantBank(x+.5,z)-distantBank(x-.5,z),dz=distantBank(x,z+.5)-distantBank(x,z-.5);
+  if(Math.hypot(dx,dz)>.95)continue;
+  if(sites.some(q=>Math.hypot(q.x-x,q.z-z)<1.0))continue;
+  sites.push({x,y,z,h:.75+Math.pow(r(),1.4)*1.15,tone:r(),phase:r()*TAU});
+ }
+ if(!sites.length)return;
+ // Low-cost full geometry: tapered stems, separate irregular boughs,
+ // and folded individual leaf meshes. No spherical green mass or image.
+ const stems=new T.InstancedMesh(new T.CylinderGeometry(.035,.075,1,5),new T.MeshStandardMaterial({color:"#534d40",roughness:1}),sites.length);
+ const coreGeo=new T.IcosahedronGeometry(1,0);
+ const coreMat=new T.MeshStandardMaterial({color:"#ffffff",roughness:1,flatShading:false});
+ const cores=new T.InstancedMesh(coreGeo,coreMat,sites.length*3);
+ const leafGeo=new T.BufferGeometry();
+ leafGeo.setAttribute("position",new T.Float32BufferAttribute([0,-.5,0,-.42,0,0,0,0,.13,.42,0,0,0,.5,0],3));
+ leafGeo.setIndex([0,1,2,0,2,3,1,4,2,2,4,3]);leafGeo.computeVertexNormals();
+ const leafMat=new T.MeshStandardMaterial({color:"#ffffff",side:T.DoubleSide,roughness:1});
+ const per=small?32:48,leaves=new T.InstancedMesh(leafGeo,leafMat,sites.length*per);
+ const dark=new T.Color("#203b34"),mid=new T.Color("#3b5945"),light=new T.Color("#748b63"),haze=new T.Color("#4b666d");
+ let li=0,ci=0;
+ sites.forEach(({x,y,z,h,tone,phase},i)=>{
+  o.position.set(x,y+h*.42,z);o.rotation.set(0,phase,0);o.scale.set(h,h*.84,h);o.updateMatrix();stems.setMatrixAt(i,o.matrix);
+  const distant=smoothstepLocal(62,105,-z),base=dark.clone().lerp(mid,.34+.48*tone).lerp(haze,distant*.32);
+  const boughs=[];
+  for(let k=0;k<3;k++){
+   const a=phase+k*2.399963,spread=h*(.12+.10*r()),height=h*(.67+.19*r()+.06*k);
+   const bx=x+Math.cos(a)*spread,bz=z+Math.sin(a)*spread,by=y+height,rad=h*(.15+.08*r());
+   boughs.push([bx,by,bz,rad]);
+   o.position.set(bx,by,bz);o.rotation.set(r()*.8,a,r()*.7);o.scale.set(rad,rad*(.86+.42*r()),rad*.85);o.updateMatrix();
+   cores.setMatrixAt(ci,o.matrix);cores.setColorAt(ci++,base.clone().multiplyScalar(.76+.24*r()));
+  }
+  for(let j=0;j<per;j++){
+   const [bx,by,bz,rad]=boughs[j%3],az=r()*TAU,v=r()*2-1,rr=Math.cbrt(r())*rad*1.7,rrh=Math.sqrt(1-v*v)*rr;
+   o.position.set(bx+Math.cos(az)*rrh,by+v*rr,bz+Math.sin(az)*rrh);
+   o.rotation.set(r()*Math.PI,r()*TAU,r()*Math.PI);
+   const size=h*(.10+.09*r());o.scale.set(size,size,size);o.updateMatrix();leaves.setMatrixAt(li,o.matrix);
+   leaves.setColorAt(li++,base.clone().lerp(light,.07+.35*r()*(.65+.35*v)));
+  }
+ });
+ for(const mesh of [stems,cores,leaves]){mesh.instanceMatrix.needsUpdate=true;if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;mesh.computeBoundingSphere();mesh.layers.enable(1);scene.add(mesh);}
 }
 function makeFarShoreStones(scene,small){
  const r=random(136172),o=new T.Object3D(),sites=[];
