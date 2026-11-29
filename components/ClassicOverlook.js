@@ -1117,8 +1117,8 @@ export function createClassicOverlook(){
  const scene=new T.Scene();scene.fog=new T.FogExp2(fogColor,.009);
  // Preview bearings: north is -Z, east is +X. Orbit the shared seating
  // center instead of turning away from the people or walking into the river.
- const requestedAngle=Number(new URLSearchParams(window.location.search).get("angle")||0);
- const bearing=[0,30,45,60].includes(requestedAngle)?requestedAngle:0;
+ const requestedAngle=Number(new URLSearchParams(window.location.search).get("angle")||45);
+ const bearing=[0,30,45,60].includes(requestedAngle)?requestedAngle:45;
  const yaw=bearing*Math.PI/180,sy=Math.sin(yaw),cy=Math.cos(yaw);
  const seatZ=-3;
  const camera=new T.PerspectiveCamera(small?58:49,1,.1,700);
