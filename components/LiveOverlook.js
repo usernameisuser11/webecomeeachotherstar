@@ -1,5 +1,6 @@
 import * as T from "three";
 import { createHuman } from "./SculptedHuman.js";
+import { createClassicOverlook } from "./ClassicOverlook.js";
 
 // All geometry, materials, atmosphere and vegetation are generated at runtime.
 // No background images, billboard trees, character sprites or remote art.
@@ -1213,6 +1214,7 @@ function makeValleyMist(){
 }
 
 export function createLiveOverlook(){
+ if(typeof window!=="undefined"&&new URLSearchParams(window.location.search).get("reference3d")==="classic")return createClassicOverlook();
  const small=window.innerWidth<760,rand=random(2261127);
  const renderer=new T.WebGLRenderer({antialias:!small,powerPreference:"high-performance",alpha:false,preserveDrawingBuffer:true});
  renderer.setPixelRatio(1);renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.13;
