@@ -1214,7 +1214,10 @@ function makeValleyMist(){
 }
 
 export function createLiveOverlook(){
- if(typeof window!=="undefined"&&new URLSearchParams(window.location.search).get("reference3d")==="classic")return createClassicOverlook();
+ if(typeof window!=="undefined"){
+  const mode=new URLSearchParams(window.location.search).get("reference3d");
+  if(mode!=="1"&&mode!=="legacy")return createClassicOverlook();
+ }
  const small=window.innerWidth<760,rand=random(2261127);
  const renderer=new T.WebGLRenderer({antialias:!small,powerPreference:"high-performance",alpha:false,preserveDrawingBuffer:true});
  renderer.setPixelRatio(1);renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.13;
