@@ -910,8 +910,8 @@ function makeWoodland(scene,rand,small,distant=false){
   [-10.7,-12.8,3.5],[5.2,-11.8,3.4],[10.5,-9.9,4.5],
   [-17.6,-15.0,4.4],[-23.0,-11.2,5.0],[18.7,-15.0,4.0],
   [8.5,-13.0,2.2],
-  // Modest foreground trees frame the vertical view without filling the sky.
-  [2.65,1.8,1.85],[-3.1,.0,1.65]
+  // Tall framing trees sit outside the central seating area in portrait.
+  [5.15,-4.2,4.6],[-5.4,-4.8,4.8]
  ]:[
   [-15.4,-12.8,3.5],[10.7,-12.9,3.4],[19.8,-9.9,4.5],
   [-21.1,-13.1,4.4],[-26.3,-11.2,5.0],[27.3,-15.0,4.0],
@@ -1111,11 +1111,11 @@ function makeValleyMist(){
 }
 
 export function createClassicOverlook(){
- const small=window.innerWidth<760,rand=random(2261127);
+ const small=window.innerWidth<760||window.innerWidth/window.innerHeight<.85,rand=random(2261127);
  const renderer=new T.WebGLRenderer({antialias:!small,powerPreference:"high-performance",alpha:false,preserveDrawingBuffer:true});
  renderer.setPixelRatio(1);renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.13;
  const scene=new T.Scene();scene.fog=new T.FogExp2(fogColor,.009);
- const camera=new T.PerspectiveCamera(49,1,.1,700);camera.position.set(0,3.0,15);camera.lookAt(0,9.4,-48);
+ const camera=new T.PerspectiveCamera(small?58:49,1,.1,700);camera.position.set(0,small?5:3,15);camera.lookAt(0,small?10:9.4,-48);
  const ambient=new T.HemisphereLight("#c3d2ff","#48564b",1.60);scene.add(ambient);
  const moonlight=new T.DirectionalLight("#c6d9ff",2.35);moonlight.position.set(-28,19,-30);scene.add(moonlight);
  const rim=new T.DirectionalLight("#f0c5b4",.52);rim.position.set(35,8,-40);scene.add(rim);
@@ -1136,7 +1136,7 @@ export function createClassicOverlook(){
    if(dead||renderer.getContext().isContextLost())return false;
    const scale=Math.min(small?1.0:1.25,Math.sqrt((small?650000:1400000)/Math.max(1,width*height)));
    const nw=Math.max(1,Math.round(width*scale)),nh=Math.max(1,Math.round(height*scale));
-   if(nw!==w||nh!==h){w=nw;h=nh;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();last=-Infinity;}
+   if(nw!==w||nh!==h){w=nw;h=nh;renderer.setSize(w,h,false);camera.aspect=w/h;camera.fov=camera.aspect<.85?58:49;camera.updateProjectionMatrix();last=-Infinity;}
    if(ms-last>=1000/(small?24:30)){
      const dt=Number.isFinite(last)?Math.min(.12,(ms-last)*.001):.033;const t=reduced?0:ms*.001;sky.material.uniforms.time.value=t;stars.material.uniforms.time.value=t;stars.material.uniforms.scale.value=scale;
      lake.material.uniforms.time.value=t;wind.value=t;mist.material.uniforms.time.value=t;
@@ -1145,11 +1145,12 @@ export function createClassicOverlook(){
      for(const [id,v] of people)if(!ids.has(id)){scene.remove(v.root,v.shadow.mesh);people.delete(id);v.shadow.dispose();v.dispose();}
      // When seated, bring the camera closer and lower it, retaining a broad sky.
      const close=peers.length>0;
-     const distance=close?(small?10.4:12.5):15;
-     const eyeY=close?2.65:3.0;
+     const portrait=camera.aspect<.85;
+     const distance=close?(portrait?13.5:12.5):15;
+     const eyeY=portrait?(close?3.85:5.0):(close?2.65:3.0);
      camera.position.z+=(distance-camera.position.z)*Math.min(1,dt*3.2);
      camera.position.y+=(eyeY-camera.position.y)*Math.min(1,dt*3.2);
-     camera.lookAt(0,close?6.0:9.4,-48);
+     camera.lookAt(0,portrait?(close?8.1:10.0):(close?6.0:9.4),-48);
      for(const p of peers){
        let v=people.get(p.id);if(!v){v=createHuman(p.hue);v.shadow=contactShadow(.75,.85,.58);people.set(p.id,v);scene.add(v.root,v.shadow.mesh);}
        const z=-3.0,span=2*(camera.position.z-z)*Math.tan(camera.fov*Math.PI/360)*camera.aspect;
