@@ -10,7 +10,7 @@ function hash(x,z,s){let n=Math.imul(x,374761393)^Math.imul(z,668265263)^s;n=Mat
 function noise(x,z,s){let a=Math.floor(x),b=Math.floor(z),u=x-a,v=z-b;u=u*u*(3-2*u);v=v*v*(3-2*v);return (hash(a,b,s)*(1-u)+hash(a+1,b,s)*u)*(1-v)+(hash(a,b+1,s)*(1-u)+hash(a+1,b+1,s)*u)*v;}
 function fbm(x,z,s){let a=0,w=.52;for(let i=0;i<5;i++){a+=w*noise(x,z,s+i*37);x=x*1.91+3.2;z=z*2.03-1.7;w*=.48;}return a;}
 // Continuous grassy promontory, with an irregular bank descending into the lake.
-const WATER_LEVEL=-1.52;
+const WATER_LEVEL=-1.16;
 // The two banks follow different curves. Their spacing varies gently across
 // the valley, with a wider bend to one side and a narrower distant channel.
 function nearBank(x){
@@ -353,55 +353,58 @@ function makeLake(small){
   precision highp float;
   varying float depthFade,shoreDistance;varying vec3 world;varying vec4 reflected;
   uniform sampler2D reflection;uniform float time,reflectionReady;uniform vec3 riverFog;
+  float hashWater(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+  float noiseWater(vec2 p){
+   vec2 i=floor(p),f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);
+   return mix(mix(hashWater(i),hashWater(i+vec2(1.,0.)),f.x),mix(hashWater(i+vec2(0.,1.)),hashWater(i+vec2(1.,1.)),f.x),f.y);
+  }
+  float heightWater(vec2 p){
+   vec2 q=vec2(p.x*.38,p.y*1.17);
+   q+=vec2(noiseWater(p*.23),noiseWater(p*.27+7.))*1.75;
+   q.x-=time*.19;
+   float a=noiseWater(q);
+   float b=noiseWater(q*vec2(2.1,2.7)+vec2(time*.13,-time*.08));
+   float c=noiseWater(q*vec2(4.4,5.9)+vec2(-time*.21,time*.14));
+   float footprint=max(length(dFdx(p)),length(dFdy(p)));
+   return a*.64+b*.26*(1.-smoothstep(.25,.85,footprint))+c*.10*(1.-smoothstep(.12,.42,footprint));
+  }
   void main(){
    vec2 p=world.xz;
-   float flow=p.x-time*.23;
-   float drift=sin(flow*.15+p.y*.09);
-   float q1=flow*.28+p.y*1.1+1.45*drift;
-   float q2=flow*.72-p.y*2.5+sin(flow*.19)*1.2;
-   float q3=flow*.18+p.y*4.1+sin(p.y*.16)*1.5;
-   float a=sin(q1),b=sin(q2),c=sin(q3);
-   vec2 slope=vec2(.28*cos(q1)+.24*cos(q2)+.06*cos(q3),1.1*cos(q1)-.84*cos(q2)+.85*cos(q3));
-   float deep=smoothstep(.035,.95,depthFade);
-   vec3 v=normalize(cameraPosition-world);
-   vec3 surfaceNormal=normalize(vec3(-slope.x*.013,1.,-slope.y*.008));
-   float fresnel=.025+.975*pow(1.-clamp(dot(v,surfaceNormal),0.,1.),5.);
+   float deep=smoothstep(.015,.90,depthFade);
+   float eps=.11;
+   float h=heightWater(p);
+   vec2 grad=vec2(heightWater(p+vec2(eps,0.))-heightWater(p-vec2(eps,0.)),heightWater(p+vec2(0.,eps))-heightWater(p-vec2(0.,eps)))/(2.*eps);
+   vec3 viewDir=normalize(cameraPosition-world);
+   vec3 normal=normalize(vec3(-grad.x*.085,1.,-grad.y*.085));
+   float fresnel=.035+.965*pow(1.-clamp(dot(viewDir,normal),0.,1.),4.5);
    vec2 uv=reflected.xy/max(.0001,reflected.w)*.5+.5;
-   uv+=vec2(slope.x*.0022,slope.y*.0075)*deep;
-   float inside=step(.001,uv.x)*step(uv.x,.999)*step(.001,uv.y)*step(uv.y,.999)*step(.0001,reflected.w);
-   vec2 sampleUV=clamp(uv,vec2(.005),vec2(.995));
-   vec3 refl=texture2D(reflection,sampleUV).rgb*.62;
-   refl+=texture2D(reflection,sampleUV+vec2(.0018,.0023)).rgb*.19;
-   refl+=texture2D(reflection,sampleUV-vec2(.0018,.0023)).rgb*.19;
-   // At this grazing camera angle, the old blue haze overpowered every
-   // detail. Keep the reflected luminance but restrain blue chroma.
-   float reflLum=dot(refl,vec3(.2126,.7152,.0722));
-   vec3 reflectionColor=mix(vec3(reflLum),refl,.58)*vec3(.88,.95,.88);
-   reflectionColor=min(reflectionColor,vec3(.19,.23,.23));
-   vec3 shallow=vec3(.030,.043,.029),deepColor=vec3(.009,.020,.021);
+   uv+=vec2(grad.x*.010,grad.y*.020)*mix(.3,1.,deep);
+   float inside=step(.002,uv.x)*step(uv.x,.998)*step(.002,uv.y)*step(uv.y,.998)*step(.0001,reflected.w);
+   uv=clamp(uv,vec2(.006),vec2(.994));
+   vec3 refl=texture2D(reflection,uv).rgb*.64;
+   refl+=texture2D(reflection,uv+vec2(.0016,.0013)).rgb*.18;
+   refl+=texture2D(reflection,uv-vec2(.0016,.0013)).rgb*.18;
+   float lum=dot(refl,vec3(.2126,.7152,.0722));
+   vec3 naturalReflection=mix(vec3(lum),refl,.76)*vec3(.82,.91,.97);
+   naturalReflection=min(naturalReflection,vec3(.26,.30,.34));
+   vec3 shallow=vec3(.034,.046,.027),deepColor=vec3(.008,.021,.029);
    vec3 base=mix(shallow,deepColor,deep);
-   float reflectionMix=fresnel*reflectionReady*inside*mix(.42,.88,deep);
-   vec3 color=mix(base,reflectionColor,reflectionMix);
-   // Layer elongated, softly filtered ripples along the river rather than
-   // isolated glitter or a uniform saturated strip.
-   float wave1=p.y*2.65+sin(flow*.16)*1.25+time*.30;
-   float wave2=p.y*4.9-flow*.065+sin(flow*.31)*.70-time*.44;
-   float wave3=p.y*1.18+sin(flow*.105+.4)*1.1+time*.16;
-   float ridges=.5+.5*sin(wave1);
-   float detail=.5+.5*sin(wave2);
-   float filter1=1.-smoothstep(.9,3.1,fwidth(wave1));
-   float filter2=1.-smoothstep(.8,2.8,fwidth(wave2));
-   float broken=.35+.65*(.5+.5*sin(flow*.37+sin(p.y*.7)));
-   color*=.90+.17*(.5+.5*sin(wave3))+.12*(ridges-.5)*filter1;
-   color+=vec3(.025,.038,.038)*smoothstep(.66,.97,ridges)*filter1*broken*(.40+.60*fresnel);
-   color+=vec3(.012,.023,.024)*smoothstep(.78,.98,detail)*filter2*broken*deep;
-   // A narrow damp olive/grey shore grading into dark water, not bright blue.
-   float edge=1.-smoothstep(.12,1.12,shoreDistance);
-   float edgeBreak=.65+.35*sin(p.x*1.23+sin(p.x*.36+p.y)*1.8);
-   color=mix(color,vec3(.031,.045,.029),edge*.66);
-   color+=vec3(.009,.015,.011)*exp(-pow((shoreDistance-.25)*4.,2.))*edgeBreak;
-   float dist=length(cameraPosition-world),haze=1.-exp(-dist*dist*.000045);
-   color=mix(color,vec3(.030,.044,.048),haze*.17);
+   // Irregular reflected sky even when the live reflection is unavailable.
+   float broad=noiseWater(vec2(p.x*.10,p.y*.31)+vec2(-time*.022,.5));
+   vec3 skyFallback=mix(vec3(.018,.036,.048),vec3(.073,.094,.124),broad);
+   vec3 reflectedColor=mix(skyFallback,naturalReflection,reflectionReady*inside);
+   vec3 color=mix(base,reflectedColor,fresnel*mix(.38,.93,deep));
+   // Broken moonlit facets: no regular sine stripes across the water.
+   float sparkle=pow(clamp(1.-abs(grad.y+.11)*3.2-abs(grad.x)*1.25,0.,1.),7.);
+   float patch=smoothstep(.32,.73,noiseWater(vec2(p.x*.27,p.y*.60)+vec2(-time*.07,1.3)));
+   color+=vec3(.037,.061,.080)*sparkle*patch*fresnel*deep;
+   color*=.88+.24*h;
+   float shore=1.-smoothstep(.10,1.10,shoreDistance);
+   color=mix(color,shallow,shore*.64);
+   float edge=exp(-pow((shoreDistance-.21)*5.,2.));
+   color+=vec3(.011,.015,.010)*edge*noiseWater(p*1.45);
+   float haze=1.-exp(-length(cameraPosition-world)*length(cameraPosition-world)*.000035);
+   color=mix(color,vec3(.028,.042,.054),haze*.12);
    gl_FragColor=vec4(color,1.);
    #include <colorspace_fragment>
   }`});
