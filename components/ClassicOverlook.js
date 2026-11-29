@@ -1115,7 +1115,15 @@ export function createClassicOverlook(){
  const renderer=new T.WebGLRenderer({antialias:!small,powerPreference:"high-performance",alpha:false,preserveDrawingBuffer:true});
  renderer.setPixelRatio(1);renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.13;
  const scene=new T.Scene();scene.fog=new T.FogExp2(fogColor,.009);
- const camera=new T.PerspectiveCamera(small?58:49,1,.1,700);camera.position.set(0,small?5:3,15);camera.lookAt(0,small?10:9.4,-48);
+ // Preview bearings: north is -Z, east is +X. Orbit the shared seating
+ // center instead of turning away from the people or walking into the river.
+ const requestedAngle=Number(new URLSearchParams(window.location.search).get("angle")||0);
+ const bearing=[0,30,45,60].includes(requestedAngle)?requestedAngle:0;
+ const yaw=bearing*Math.PI/180,sy=Math.sin(yaw),cy=Math.cos(yaw);
+ const seatZ=-3;
+ const camera=new T.PerspectiveCamera(small?58:49,1,.1,700);
+ camera.position.set(-18*sy,small?5:3,seatZ+18*cy);
+ camera.lookAt(camera.position.x+63*sy,small?10:9.4,camera.position.z-63*cy);
  const ambient=new T.HemisphereLight("#c3d2ff","#48564b",1.60);scene.add(ambient);
  const moonlight=new T.DirectionalLight("#c6d9ff",2.35);moonlight.position.set(-28,19,-30);scene.add(moonlight);
  const rim=new T.DirectionalLight("#f0c5b4",.52);rim.position.set(35,8,-40);scene.add(rim);
@@ -1148,17 +1156,23 @@ export function createClassicOverlook(){
      const portrait=camera.aspect<.85;
      const distance=close?(portrait?13.5:12.5):15;
      const eyeY=portrait?(close?3.85:5.0):(close?2.65:3.0);
-     camera.position.z+=(distance-camera.position.z)*Math.min(1,dt*3.2);
-     camera.position.y+=(eyeY-camera.position.y)*Math.min(1,dt*3.2);
-     camera.lookAt(0,portrait?(close?8.1:10.0):(close?6.0:9.4),-48);
+     const radius=distance-seatZ,blend=Math.min(1,dt*3.2);
+     camera.position.x+=(-radius*sy-camera.position.x)*blend;
+     camera.position.z+=(seatZ+radius*cy-camera.position.z)*blend;
+     camera.position.y+=(eyeY-camera.position.y)*blend;
+     const actualRadius=Math.hypot(camera.position.x,camera.position.z-seatZ);
+     const reach=actualRadius+seatZ+48;
+     camera.lookAt(camera.position.x+reach*sy,portrait?(close?8.1:10.0):(close?6.0:9.4),camera.position.z-reach*cy);
      for(const p of peers){
        let v=people.get(p.id);if(!v){v=createHuman(p.hue);v.shadow=contactShadow(.75,.85,.58);people.set(p.id,v);scene.add(v.root,v.shadow.mesh);}
-       const z=-3.0,span=2*(camera.position.z-z)*Math.tan(camera.fov*Math.PI/360)*camera.aspect;
-       const x=(p.x-.5)*span*.98;
+       const span=2*actualRadius*Math.tan(camera.fov*Math.PI/360)*camera.aspect;
+       const offset=(p.x-.5)*span*.98;
        const stagger=small&&peers.length>4?(Math.round(p.x*100)%2)*.48:0;
-       v.root.position.set(x,ground(x,z-stagger)+.04,z-stagger);
+       const x=offset*cy+stagger*sy,z=seatZ+offset*sy-stagger*cy;
+       v.root.position.set(x,ground(x,z)+.04,z);
+       v.root.rotation.y=-yaw;
        v.root.scale.setScalar(small&&peers.length>5?.86:1.06);
-       v.shadow.place(x,z-stagger,p.pose==="lie"?1.35:.95);
+       v.shadow.place(x,z,p.pose==="lie"?1.35:.95);
        v.update(p,t,Date.now(),dt,reduced);
        if(p.pose==="lie")v.root.position.y+=.22;
      }
