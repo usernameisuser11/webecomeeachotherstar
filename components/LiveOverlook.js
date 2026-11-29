@@ -52,7 +52,13 @@ function distantBank(x,z){
  // Separate ridges and gullies interrupt the formerly continuous low wall.
  const relief=smoothstepLocal(4.5,11,d)*Math.exp(-Math.pow((d-12)/13,2));
  const ridges=.48*Math.sin(x*.145+z*.22)+.27*Math.sin(x*.30-z*.12)+.40*(fbm(x*.18,z*.22,815)-.5);
- return -2.2+r*(1.65+terrain)+Math.sin(Math.PI*t)*.19*(fbm(x*.28,z*.29,193)-.5)+fade*shoulder*mounds+relief*ridges;
+ const base=-2.2+r*(1.65+terrain)+Math.sin(Math.PI*t)*.19*(fbm(x*.28,z*.29,193)-.5)+fade*shoulder*mounds+relief*ridges;
+ // Do not leave a high grassy platform extending beneath the mountains.
+ // Preserve the entire shoreline, then feather the inland terrain down
+ // into the original mountain slopes rather than cutting across their bases.
+ const scallop=2.5*Math.sin(x*.095+.7)+1.25*Math.sin(x*.23);
+ const fadeBack=smoothstepLocal(10.0+scallop,31.0+scallop,d);
+ return base*(1-fadeBack)+(-7.7+.35*noise(x*.08,z*.08,934))*fadeBack;
 }
 const fogColor=new T.Color("#354c71");
 // Shared, restrained meadow lighting. Green albedo is not overwritten by the
@@ -189,6 +195,16 @@ function mountainHeight(seed,center,amp,spread){
   return -9+flank*(crest+broad+rock+ravines);
  };
 }
+// Existing mountain profiles are unchanged; only their low-altitude
+// intersections with the valley are used for the material transition.
+const valleyRidgeNear=mountainHeight(87,-61,17,15);
+const valleyRidgeMid=mountainHeight(47,-99,30,23);
+function valleyRidgeSurface(x,z){
+ let height=-12;
+ if(Math.abs(x)<=77.5&&z>=-91&&z<=-29)height=Math.max(height,valleyRidgeNear(x,z));
+ if(Math.abs(x)<=100&&z>=-144&&z<=-54)height=Math.max(height,valleyRidgeMid(x,z));
+ return height;
+}
 function makeSky(){
  const geo=new T.SphereGeometry(340,48,32);
  const mat=new T.ShaderMaterial({side:T.BackSide,depthWrite:false,toneMapped:false,uniforms:{time:{value:0}},vertexShader:`
@@ -297,10 +313,19 @@ function farBankTint(x,z,y){
  c.multiplyScalar(normalLight*(.83+.25*noise(x*.36,z*.29,553)));
  const haze=smoothstepLocal(36,115,Math.hypot(x,z-15));
  c.lerp(new T.Color("#3a5051"),.13+.25*haze);
+ // Green riverbanks gradually become the same cool slate as the mountain
+ // foot. Vary the transition with both distance and actual height gap.
+ const ridgeY=valleyRidgeSurface(x,z);
+ const inlandBlend=smoothstepLocal(8.5,24,d);
+ const contact=1-smoothstepLocal(.35,3.7,Math.abs(y-ridgeY));
+ const variation=.82+.18*noise(x*.09,z*.12,714);
+ const slopeTint=new T.Color("#35496a").lerp(new T.Color("#465c78"),shade*.55);
+ const blend=clamp(inlandBlend*(.76+.22*contact)*variation,0,.97);
+ c.lerp(slopeTint,blend);
  return c;
 }
 function makeFarBank(small){
- const nx=small?200:260,nz=small?88:120;
+ const nx=small?200:260,nz=small?96:132;
  const g=new T.PlaneGeometry(198,65,nx,nz);g.rotateX(-Math.PI/2);
  const p=g.attributes.position,colors=[];
  for(let i=0;i<p.count;i++){
@@ -597,7 +622,7 @@ function makeDistantGroundCover(scene,small){
    // Never put grass over a mountain surface or in the water.
    if(y<WATER_LEVEL+.30||mountain(x,z)>y-.12)continue;
    const patch=noise(x*.20,z*.24,591);
-   const fade=smoothstepLocal(3.4,5.5,d)*(1-smoothstepLocal(13,17,d));
+   const fade=smoothstepLocal(3.4,5.5,d)*(1-smoothstepLocal(10,15,d));
    if(r()>fade*(.69+.29*patch))continue;
    items.push([x,y,z,(.13+.13*r())*(.65+.35*fade),patch]);
   }
