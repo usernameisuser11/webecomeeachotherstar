@@ -35,10 +35,11 @@ function traceValue(points,x){
 // Traced skyline profiles, left to right (u,v), from the concept.
 // Separate depth layers are necessary because only silhouettes are visible.
 const REF_RIDGES=[
- {z:-145,spread:31,points:[[0,.53],[.07,.49],[.14,.47],[.19,.49],[.25,.46],[.315,.414],[.36,.455],[.43,.508],[.49,.543],[.56,.486],[.637,.437],[.69,.477],[.75,.50],[.81,.45],[.87,.49],[1,.526]]},
- {z:-102,spread:26,points:[[0,.553],[.075,.539],[.15,.555],[.21,.50],[.315,.435],[.39,.50],[.47,.552],[.53,.566],[.59,.523],[.66,.503],[.715,.547],[.808,.45],[.87,.50],[.94,.541],[1,.55]]},
- {z:-66,spread:19,points:[[0,.57],[.08,.565],[.15,.596],[.22,.594],[.31,.613],[.4,.625],[.47,.594],[.54,.573],[.61,.599],[.69,.564],[.75,.54],[.83,.548],[.91,.57],[1,.563]]}
-].map(r=>({...r,profile:r.points.map(([u,v])=>refAtZ(u,v,r.z)).map(([x,y])=>[x,y])}));
+ {z:-150,front:-87,back:-194,color:["#304775","#6380ad"],points:[[0,.537],[.054,.519],[.112,.500],[.150,.487],[.184,.475],[.211,.484],[.242,.466],[.273,.446],[.296,.430],[.315,.414],[.335,.434],[.359,.458],[.388,.481],[.417,.500],[.451,.521],[.482,.532],[.505,.537],[.535,.517],[.568,.488],[.600,.464],[.637,.437],[.661,.454],[.688,.472],[.718,.492],[.742,.500],[.769,.480],[.806,.450],[.830,.459],[.862,.480],[.90,.501],[.95,.518],[1,.535]]},
+ {z:-108,front:-61,back:-149,color:["#263e64","#48668c"],points:[[0,.563],[.065,.548],[.123,.522],[.165,.537],[.206,.529],[.255,.512],[.299,.504],[.34,.521],[.39,.542],[.43,.555],[.475,.565],[.520,.553],[.568,.535],[.612,.518],[.665,.505],[.708,.522],[.75,.532],[.803,.519],[.849,.513],[.90,.535],[.95,.544],[1,.552]]},
+ {z:-75,front:-43,back:-106,color:["#203b4e","#3e606d"],points:[[0,.600],[.067,.575],[.113,.561],[.164,.576],[.212,.590],[.26,.582],[.310,.600],[.36,.609],[.405,.603],[.455,.592],[.493,.610],[.541,.585],[.59,.576],[.641,.567],[.693,.552],[.748,.539],[.79,.548],[.845,.565],[.9,.579],[.95,.571],[1,.584]]},
+ {z:-52,front:-32,back:-77,color:["#243f3d","#4a6b57"],points:[[0,.665],[.066,.645],[.115,.654],[.174,.64],[.233,.650],[.296,.646],[.345,.665],[.398,.650],[.457,.642],[.507,.639],[.555,.634],[.602,.650],[.65,.640],[.697,.622],[.746,.626],[.8,.637],[.85,.620],[.91,.633],[.96,.64],[1,.646]]}
+];
 // Digitized visible shorelines. Infer the world-space coordinates by
 // intersecting the camera rays with the horizontal water plane.
 const REF_NEAR_UV=[[0,.742],[.11,.749],[.20,.753],[.28,.756],[.38,.766],[.48,.778],[.58,.787],[.68,.788],[.78,.784],[.9,.775],[1,.765]];
@@ -47,25 +48,66 @@ function refBankCurve(points){
  return points.map(([u,v])=>refAtY(u,v,WATER_LEVEL)).map(([x,y,z])=>[x,z]).sort((a,b)=>a[0]-b[0]);
 }
 const referenceNear=refBankCurve(REF_NEAR_UV),referenceFar=refBankCurve(REF_FAR_UV);
-function refMountain(x,z){
- let y=-8.5;
- for(let i=0;i<REF_RIDGES.length;i++){
-  const ridge=REF_RIDGES[i],peak=traceValue(ridge.profile,x);
-  const shift=3.0*Math.sin(x*.045+i*1.7)+(noise(x*.036,0,71+i)-.5)*4.0;
-  const distance=(z-ridge.z-shift)/ridge.spread;
-  const shoulder=Math.exp(-Math.pow(Math.abs(distance),1.7));
-  const detail=(fbm(x*.075,z*.10,211+i*57)-.5)*2.0;
-  const channel=1-Math.abs(2*fbm(x*.115+z*.03,z*.135,115+i)-1);
-  y=Math.max(y,-8.5+shoulder*(peak+8.5+detail-channel*1.4));
- }
- return y;
-}
+// Reference-facing silhouettes are hard constraints. Depth and hidden
+// slopes are authored freely, but all front ridge vertices project back to
+// the source coordinates at the design camera.
+function refMountain(x,z){return -3.2+.45*fbm(x*.06,z*.075,751);}
 function referenceValley(x,z,shoreHeight){
- const d=farBank(x)-z;
- const t=smoothstepLocal(6,19,d);
- const mountain=refMountain(x,z);
- const foot=Math.max(shoreHeight,mountain);
- return shoreHeight+(foot-shoreHeight)*t;
+ const depth=farBank(x)-z,t=smoothstepLocal(10,27,depth);
+ return shoreHeight*(1-t)+(-2.5+.55*fbm(x*.07,z*.09,629))*t;
+}
+function makeReferenceMountain(ridge,index,small){
+ const nx=small?160:280,frontRows=small?36:60,backRows=small?14:22;
+ const positions=[],colors=[],indices=[],cols=nx+1,total=frontRows+backRows;
+ const dark=new T.Color(ridge.color[0]),light=new T.Color(ridge.color[1]);
+ for(let j=0;j<=total;j++){
+  const front=j>=backRows,t=front?(j-backRows)/frontRows:(backRows-j)/backRows;
+  for(let i=0;i<=nx;i++){
+   const u=-.23+1.46*i/nx,silhouette=traceValue(ridge.points,u);
+   const envelope=Math.sin(Math.PI*t);
+   const z=ridge.z+(front?ridge.front-ridge.z:ridge.back-ridge.z)*t+envelope*3.4*Math.sin(u*18+index);
+   const baseV=front?(.728+index*.006):.76;
+   const fine=fbm(u*37+index*7,t*7,301+index*49)-.5;
+   const gully=Math.sin(u*90+t*3.1+2*noise(u*17,t*3,722+index));
+   const v=silhouette+(baseV-silhouette)*Math.pow(t,.88)+(fine*.029+gully*.0045)*envelope;
+   const p=refAtZ(u,v,z);positions.push(...p);
+   const tone=clamp(.44+.29*fine+.10*gully+.12*(1-t),0,1);
+   const col=dark.clone().lerp(light,tone);
+   col.multiplyScalar(.85+.24*noise(u*72,t*16,198+index));
+   colors.push(col.r,col.g,col.b);
+   if(i<nx&&j<total){const k=j*cols+i;indices.push(k,k+cols,k+1,k+1,k+cols,k+cols+1);}
+  }
+ }
+ const g=new T.BufferGeometry();
+ g.setAttribute("position",new T.Float32BufferAttribute(positions,3));
+ g.setAttribute("color",new T.Float32BufferAttribute(colors,3));g.setIndex(indices);g.computeVertexNormals();
+ // Bake directional moonlight into the surface while keeping the reference
+ // palette independent of the existing scene's blue directional lights.
+ const n=g.attributes.normal,col=g.attributes.color;
+ const sun=new T.Vector3(-.55,.67,.48).normalize();
+ for(let i=0;i<n.count;i++){
+  const ny=n.getY(i),sign=ny<0?-1:1;
+  const dot=sign*(n.getX(i)*sun.x+ny*sun.y+n.getZ(i)*sun.z);
+  const lit=.72+.45*Math.max(0,dot);
+  col.setXYZ(i,col.getX(i)*lit,col.getY(i)*lit,col.getZ(i)*lit);
+ }
+ const m=new T.Mesh(g,new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide,toneMapped:false,fog:false}));
+ m.layers.enable(1);return m;
+}
+function referenceRoot(u,v){
+ // First visible intersection of the reference camera ray and the grass.
+ let prev=12;
+ for(let z=11.8;z>=-29;z-=.20){
+  const [x,y]=refAtZ(u,v,z);
+  if(y<=ground(x,z)){
+   let lo=z,hi=prev;
+   for(let i=0;i<16;i++){const mid=(lo+hi)*.5,[xx,yy]=refAtZ(u,v,mid);if(yy<=ground(xx,mid))lo=mid;else hi=mid;}
+   const zz=(lo+hi)*.5,pt=refAtZ(u,v,zz);
+   return [pt[0],ground(pt[0],zz),zz];
+  }
+  prev=z;
+ }
+ const [x]=refAtZ(u,v,-10);return [x,ground(x,-10),-10];
 }
 
 // The two banks follow different curves. Their spacing varies gently across
@@ -386,8 +428,8 @@ function farBankTint(x,z,y){
  return c;
 }
 function makeFarBank(small){
- const nx=REFERENCE_3D?(small?204:300):(small?200:260),nz=REFERENCE_3D?(small?150:220):(small?96:132);
- const width=REFERENCE_3D?340:198,depth=REFERENCE_3D?205:65;
+ const nx=REFERENCE_3D?(small?180:240):(small?200:260),nz=REFERENCE_3D?(small?80:112):(small?96:132);
+ const width=198,depth=65;
  const g=new T.PlaneGeometry(width,depth,nx,nz);g.rotateX(-Math.PI/2);
  const p=g.attributes.position,colors=[];
  for(let i=0;i<p.count;i++){
@@ -881,7 +923,7 @@ function makeWoodland(scene,rand,small,distant=false){
  const bark=new T.Color("#594b40"),dark=new T.Color("#34583b"),light=new T.Color("#72955d");
  // A few deciduous trees frame the clearing, with the memory tree remaining
  // the distinctive foreground specimen. No evenly spaced avenue or conical crowns.
- const sites=small?[
+ const sites=REFERENCE_3D?[[.012,.837,.33],[.97,.801,.38],[.897,.782,.57],[.165,.734,.65],[.095,.72,.66]].map(([u,v,top])=>{const [x,y,z]=referenceRoot(u,v);return [x,z,Math.min(12,Math.max(1.5,refAtZ(u,top,z)[1]-y))];}):small?[
   [-10.7,-12.8,3.5],[5.2,-11.8,3.4],[10.5,-9.9,4.5],
   [-17.6,-15.0,4.4],[-23.0,-11.2,5.0],[18.7,-15.0,4.0],
   [8.5,-13.0,2.2],
@@ -895,10 +937,11 @@ function makeWoodland(scene,rand,small,distant=false){
   // Asymmetric foreground and mid-ground framing, well clear of the seated row.
   [-8.0,3.1,2.15],[7.4,2.6,2.45],[12.4,-4.5,2.8]
  ];
- const memoryX=small?-3.8:-7.8;
+ const memoryRoot=REFERENCE_3D?referenceRoot(.278,.755):[small?-3.8:-7.8,0,-10.8];
+ const memoryX=memoryRoot[0];
  function makeTree(x,z,height,seed){
   const y=distant?distantBank(x,z):ground(x,z);
-  if(y<-.65||(!distant&&Math.hypot(x-memoryX,z+10.8)<4.3))return;
+  if(y<-.65||(!distant&&Math.hypot(x-memoryX,z-memoryRoot[2])<4.3))return;
   const spread=height*(.32+r()*.08),lean=(r()-.5)*height*.16,leanZ=(r()-.5)*height*.10;
   const base=new T.Vector3(x,y-.03,z),mid=new T.Vector3(x+lean*.24,y+height*.32,z+leanZ*.25);
   const tip=new T.Vector3(x+lean,y+height*.70,z+leanZ);
@@ -975,7 +1018,7 @@ function makeWoodland(scene,rand,small,distant=false){
  g.setAttribute("color",new T.Float32BufferAttribute(cols,3));
  g.setIndex(idx);g.computeVertexNormals();
  const m=new T.MeshBasicMaterial({color:"#ffffff",vertexColors:true,side:T.DoubleSide,toneMapped:false,fog:true});
- const countPer=distant?(small?13:20):(small?25:43);
+ const countPer=distant?(small?13:20):(REFERENCE_3D?(small?18:30):(small?25:43));
  const mesh=new T.InstancedMesh(g,m,clusters.length*countPer);
  let i=0;
  for(const c of clusters){
@@ -996,7 +1039,7 @@ function makeWoodland(scene,rand,small,distant=false){
 }
 function makeMemoryTree(scene,rand,small){
  const r=random(193781),group=new T.Group(),data={p:[],c:[],i:[]};
- const x=small?-3.8:-7.8,z=-10.8;group.position.set(x,ground(x,z),z);
+ const [x,y,z]=REFERENCE_3D?referenceRoot(.278,.755):[small?-3.8:-7.8,ground(small?-3.8:-7.8,-10.8),-10.8];group.position.set(x,y,z);
  const bark=new T.Color("#64524b"),twigs=[],canopy=[];
  const root=new T.Vector3(0,0,0),baseTip=new T.Vector3(.12,2.65,-.10);
  const trunk=curveOf(root,new T.Vector3(-.17,1.35,.12),baseTip);
@@ -1031,14 +1074,14 @@ function makeMemoryTree(scene,rand,small){
    {r:.036,end:.005,pts:[[.235,.613,.35],[.211,.625,.42],[.184,.616,.61]]},
    {r:.035,end:.005,pts:[[.342,.601,-.45],[.356,.614,-.62],[.387,.600,-.71]]}
   ];
-  function local(p){return new T.Vector3((p[0]-.278)*23,(.755-p[1])*18,p[2]);}
+  function local(p){const world=refAtZ(p[0],p[1],z+p[2]);return new T.Vector3(world[0]-x,world[1]-y,world[2]-z);}
   for(const path of paths){
    const curve=new T.CatmullRomCurve3(path.pts.map(local));
    addBranch(data,curve,path.r,path.end,14,9,bark,r()*TAU);
-   for(let j=0;j<4;j++){
-    const u=.48+j*.16,start=curve.getPointAt(u);
+   for(let j=0;j<5;j++){
+    const u=.40+j*.14,start=curve.getPointAt(u);
     const angle=r()*TAU,dir=new T.Vector3(Math.cos(angle)*.85,.22+r()*.5,Math.sin(angle)*.72).normalize();
-    grow(start,dir,.36+r()*.32,path.end*.85,1);
+    grow(start,dir,.28+r()*.30,path.end*.85,2);
    }
   }
  }else{
@@ -1058,7 +1101,7 @@ function makeMemoryTree(scene,rand,small){
  }
  leafGeo.setAttribute("position",new T.Float32BufferAttribute(lp,3));leafGeo.setAttribute("color",new T.Float32BufferAttribute(lc,3));leafGeo.setIndex(li);leafGeo.computeVertexNormals();
  const mat=new T.MeshStandardMaterial({color:"#ffffff",vertexColors:true,emissive:"#407d72",emissiveIntensity:.30,roughness:.85,side:T.DoubleSide});
- const each=small?18:29,leaves=new T.InstancedMesh(leafGeo,mat,twigs.length*each),o=new T.Object3D();
+ const each=REFERENCE_3D?(small?12:20):(small?18:29),leaves=new T.InstancedMesh(leafGeo,mat,twigs.length*each),o=new T.Object3D();
  const a=new T.Color("#486b59"),b=new T.Color("#94b49a"),Y=new T.Vector3(0,1,0);
  let k=0;
  for(const twig of twigs){
@@ -1120,7 +1163,9 @@ export function createLiveOverlook(){
  const moonlight=new T.DirectionalLight("#c6d9ff",2.35);moonlight.position.set(-28,19,-30);scene.add(moonlight);
  const rim=new T.DirectionalLight("#f0c5b4",.52);rim.position.set(35,8,-40);scene.add(rim);
  const sky=makeSky(),stars=makeStars(rand);scene.add(sky,stars);sky.layers.enable(1);stars.layers.enable(1);
- if(!REFERENCE_3D){
+ if(REFERENCE_3D){
+  REF_RIDGES.forEach((ridge,i)=>scene.add(makeReferenceMountain(ridge,i,small)));
+ }else{
   scene.add(meshTerrain(240,112,180,-142,mountainHeight(11,-143,42,29),"#263953","#8496be"));
   scene.add(meshTerrain(200,90,156,-99,mountainHeight(47,-99,30,23),"#21354e","#56758e"));
   scene.add(meshTerrain(155,62,132,-60,mountainHeight(87,-61,17,15),"#1b313e","#456771"));
